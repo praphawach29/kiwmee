@@ -46,10 +46,25 @@ function role(value) {
   return value;
 }
 
-/** { members: [{ userId, email, role, since, brandOwner, you }], invites: [{ id, email, role, createdAt }] } */
+/**
+ * { members: [{ userId, email, role, since, brandOwner, you }], invites: [{ id, email, role, createdAt }],
+ *   paused: [{ userId, email, role, since, pausedAt }] }
+ * `paused` = staff the plan has no seat for (migration …004700) — they come back when seats free up.
+ */
 async function getTeam(client, shop) {
   const row = await rpc(client, "select public.shop_team($1) as team, auth.uid() as me", [shop.id]);
+  let paused = [];
+  await client.query("savepoint team_paused");
+  try {
+    const { rows: [p] } = await client.query("select public.shop_team_paused($1) as paused", [shop.id]);
+    paused = (p?.paused ?? []).map((m) => ({ userId: m.user_id, email: m.email, role: m.role, since: m.since, pausedAt: m.paused_at }));
+    await client.query("release savepoint team_paused");
+  } catch (error) {
+    if (error.code !== "42883" && error.code !== "42P01") throw error; // migration …004700 not run yet
+    await client.query("rollback to savepoint team_paused");
+  }
   return {
+    paused,
     members: row.team.members.map((m) => ({
       userId: m.user_id,
       email: m.email,

@@ -3764,7 +3764,20 @@ function TeamTab({ slug, catalog = null }) {
             </li>
           ))}
         </ul>
-        {team?.invites.length > 0 && (
+        {team?.paused?.length > 0 && (
+        <section className="ad-card">
+          <h2>พักตามแพ็กเกจ</h2>
+          <p className="ad-muted">แพ็กเกจ{catalog?.plan?.name ?? ""}มีบัญชีได้ไม่ครบทุกคน — คนเหล่านี้เข้าแดชบอร์ดไม่ได้ชั่วคราว ข้อมูลยังอยู่ครบและจะกลับมาเองเมื่ออัปเกรดแพ็กเกจหรือมีที่ว่าง</p>
+          {team.paused.map((m) => (
+            <div key={m.userId} className="ad-row ad-wrap">
+              <strong>{m.email ?? m.userId}</strong>
+              <span className="ad-status" data-tone="warn">🔒 พักตามแพ็กเกจ</span>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {team?.invites.length > 0 && (
           <>
             <h3>รอเข้าร่วม</h3>
             <ul className="ad-list">

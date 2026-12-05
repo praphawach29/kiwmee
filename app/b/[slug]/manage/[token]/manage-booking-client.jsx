@@ -277,22 +277,7 @@ export default function ManageBookingClient({ token, initial }) {
               </dl>
             </div>
 
-            {/* Retention Offer Card */}
-            <div className="bk-retention-card">
-              <div className="bk-retention-head">
-                <span>🎁 เราหวังว่าจะได้ดูแลคุณใหม่นะ!</span>
-              </div>
-              <p>มอบคูปองพิเศษแทนคำขอบคุณที่แจ้งล่วงหน้า นำไปใช้รับบริการครั้งถัดไปได้ทันที</p>
-              <div className="bk-coupon-box">
-                <div className="bk-coupon-info">
-                  <span className="bk-coupon-label">คูปองส่วนลด 10%</span>
-                  <strong className="bk-coupon-code">COMEBACK10</strong>
-                </div>
-                <button type="button" className="bk-copy-btn" onClick={() => copyCoupon("COMEBACK10")}>
-                  {copiedCoupon ? "คัดลอกแล้ว!" : "คัดลอก"}
-                </button>
-              </div>
-            </div>
+            {/* ข้อเสนอคูปอง COMEBACK10 ถูกซ่อน: ระบบคูปองยังไม่มี backend (docs/DESIGN_BOOKING_V3_PLAN.md v3-B) */}
 
             <a className="bk-primary bk-center" href={`/b/${shop.slug}`} style={{ textDecoration: "none", width: "100%", justifyContent: "center" }}>
               จองบริการใหม่อีกครั้ง

@@ -10,6 +10,7 @@ import { api } from "../api.mjs";
 import OwnerMediaEditor from "../media-editor.jsx";
 import { isSafeMediaUrl, uploadMediaFile, MEDIA_ACCEPT } from "../media-upload.mjs";
 import MerchantSidebar from "../merchant-sidebar.jsx";
+import BillingPanel from "../billing-panel.jsx";
 import { MobileShopHeader, MobileTabBar } from "../merchant-mobile.jsx";
 import { shopNavigation, shopTabs, resolveShopTab } from "../merchant-navigation.mjs";
 import { bookingFlowDraft, bookingFlowFromDraft, catalogWarnings, kindWord, previewPaths, resourceWord } from "./flow-preview.mjs";
@@ -76,6 +77,143 @@ function useSave() {
 export function MediaEditor(props) {
   const readOnly = useContext(ReadOnly);
   return readOnly ? null : <OwnerMediaEditor {...props} />;
+}
+
+// ---------- Thai date and time fields ----------
+// The browser's own date/time inputs follow the device language (10:00 AM, 11/08/2026), so the
+// dashboard uses its own: 24-hour time as hour + minute ("14:30 น.") and Thai dates in พ.ศ.
+// ("ส. 8 พ.ย. 2569") with a Thai month calendar. Values stay "HH:MM" and "YYYY-MM-DD".
+const TH_MONTHS = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
+const TH_MONTHS_SHORT = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+const pad2 = (n) => String(n).padStart(2, "0");
+
+/** "2026-11-08" → "ส. 8 พ.ย. 2569" (weekday optional) */
+function thaiDate(iso, { weekday = true } = {}) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso ?? "")) return "";
+  const [y, m, d] = iso.split("-").map(Number);
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return `${weekday ? `${DAY_SHORT[dow]}. ` : ""}${d} ${TH_MONTHS_SHORT[m - 1]} ${y + 543}`;
+}
+
+function TimeInput({ value, onChange, required = false, step = 5, "aria-label": label = "เวลา" }) {
+  const [h = "", m = ""] = (value ?? "").slice(0, 5).split(":");
+  const hours = Array.from({ length: 24 }, (_, i) => pad2(i));
+  const mins = Array.from({ length: Math.ceil(60 / step) }, (_, i) => pad2(i * step));
+  if (m && !mins.includes(m)) mins.push(m), mins.sort();
+  return (
+    <span className="ad-time" role="group" aria-label={label}>
+      <select value={h} required={required} aria-label={`${label} ชั่วโมง`} onChange={(e) => onChange(e.target.value ? `${e.target.value}:${m || "00"}` : "")}>
+        {(!required || !h) && <option value="">--</option>}
+        {hours.map((x) => <option key={x} value={x}>{x}</option>)}
+      </select>
+      <span aria-hidden="true">:</span>
+      <select value={m} required={required} disabled={!h} aria-label={`${label} นาที`} onChange={(e) => onChange(`${h}:${e.target.value}`)}>
+        {!m && <option value="">--</option>}
+        {mins.map((x) => <option key={x} value={x}>{x}</option>)}
+      </select>
+      <span className="ad-time-unit">น.</span>
+    </span>
+  );
+}
+
+function DateInput({ value, onChange, min, max, required = false, "aria-label": label = "วันที่", className = "", buttonClassName = "", children }) {
+  const [open, setOpen] = useState(false);
+  const [month, setMonth] = useState(() => (value || today()).slice(0, 7));
+  const root = useRef(null);
+  useEffect(() => { if (open) setMonth((value || today()).slice(0, 7)); }, [open, value]);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e) => { if (!root.current?.contains(e.target)) setOpen(false); };
+    const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); setOpen(false); } };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("touchstart", away);
+    document.addEventListener("keydown", key, true);
+    return () => {
+      document.removeEventListener("mousedown", away);
+      document.removeEventListener("touchstart", away);
+      document.removeEventListener("keydown", key, true);
+    };
+  }, [open]);
+
+  const [y, mo] = month.split("-").map(Number);
+  const first = new Date(Date.UTC(y, mo - 1, 1)).getUTCDay();
+  const days = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+  const cells = [...Array(first).fill(null), ...Array.from({ length: days }, (_, i) => `${month}-${pad2(i + 1)}`)];
+  const shift = (n) => {
+    const d = new Date(Date.UTC(y, mo - 1 + n, 1));
+    setMonth(`${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}`);
+  };
+  const allowed = (iso) => (!min || iso >= min) && (!max || iso <= max);
+  const pick = (iso) => { onChange(iso); setOpen(false); };
+  const now = today();
+
+  return (
+    <span className={`ad-date ${className}`} ref={root}>
+      <button type="button" className={`ad-date-btn ${buttonClassName}`} aria-haspopup="dialog" aria-expanded={open} aria-label={`${label}: ${thaiDate(value) || "ยังไม่เลือก"}`} onClick={() => setOpen((o) => !o)}>
+        {children ?? <span>{thaiDate(value) || "เลือกวันที่"}</span>}
+        <span className="ad-date-icon" aria-hidden="true">▾</span>
+      </button>
+      {required && <input className="ad-date-required" tabIndex={-1} aria-hidden="true" required value={value || ""} onChange={() => {}} />}
+      {open && (
+        <div className="ad-date-pop" role="dialog" aria-label={label}>
+          <div className="ad-date-head">
+            <button type="button" onClick={() => shift(-1)} aria-label="เดือนก่อน">‹</button>
+            <strong>{TH_MONTHS[mo - 1]} {y + 543}</strong>
+            <button type="button" onClick={() => shift(1)} aria-label="เดือนถัดไป">›</button>
+          </div>
+          <div className="ad-date-grid">
+            {DAY_SHORT.map((d) => <span key={d} className="ad-date-dow">{d}</span>)}
+            {cells.map((iso, i) => iso ? (
+              <button key={iso} type="button" disabled={!allowed(iso)} data-on={iso === value} data-today={iso === now} onClick={() => pick(iso)} aria-label={thaiDate(iso)}>
+                {Number(iso.slice(8))}
+              </button>
+            ) : <span key={`b${i}`} />)}
+          </div>
+          {allowed(now) && <button type="button" className="ad-link ad-date-today" onClick={() => pick(now)}>วันนี้ · {thaiDate(now)}</button>}
+        </div>
+      )}
+    </span>
+  );
+}
+
+// ---------- what the brand's plan allows (migration …004100) ----------
+
+/** Online bookings this month against a plan that limits them: shown from 80% */
+export function BookingQuotaBanner({ plan }) {
+  const limit = plan?.limits?.bookingsPerMonth;
+  if (!plan || limit === null || limit === undefined || limit === 0) return null;
+  const used = plan.used?.bookings ?? 0;
+  if (used < limit * 0.8) return null;
+  const full = used >= limit;
+  return (
+    <p className="ad-plan-lock" data-tone={full ? "full" : "warn"} role="status">
+      <span aria-hidden="true">{full ? "⛔" : "⚠️"}</span>
+      <span>{full
+        ? `จองออนไลน์เดือนนี้ครบ ${limit} ครั้งแล้ว · ลูกค้าจองออนไลน์ไม่ได้จนถึงต้นเดือนหน้า (ร้านยังเพิ่มการจองเองได้)`
+        : `จองออนไลน์เดือนนี้ ${used}/${limit} ครั้ง · ครบแล้วลูกค้าจะจองออนไลน์ไม่ได้จนถึงต้นเดือนหน้า`}</span>
+      <a className="ad-link" href="#billing">อัปเกรดเพื่อจองไม่จำกัด</a>
+    </p>
+  );
+}
+// The database refuses anything the plan lacks; these say so before the shop fills in a form.
+const UPGRADE_FOR = { layout: "โปร", rentals: "โปร", loyalty: "โปร หรือ สมาชิก", addons: "เริ่มต้น หรือ โปร", reminders: "เริ่มต้น หรือ โปร" };
+
+/** A note with a way to the billing tab. compact: one line under a button */
+function PlanLock({ children, compact = false }) {
+  return (
+    <p className={compact ? "ad-plan-lock ad-plan-lock-compact" : "ad-plan-lock"}>
+      <span aria-hidden="true">🔒</span>
+      <span>{children}</span>
+      <a className="ad-link" href="#billing">ดูแพ็กเกจ</a>
+    </p>
+  );
+}
+
+const planAllows = (catalog, feature) => catalog.plan?.features?.[feature] !== false;
+/** Room left under a plan limit: { full, limit } (limit null = no limit) */
+function planRoom(catalog, key, used) {
+  const limit = catalog.plan?.limits?.[key];
+  return { limit: limit ?? null, full: limit !== null && limit !== undefined && used >= limit };
 }
 
 function Status({ save }) {
@@ -216,6 +354,7 @@ export default function ShopAdmin({ slug }) {
       {signOutError && <p className="ad-error" role="alert">{signOutError}</p>}
       {role === "staff" && <p className="ad-notice">พนักงานจัดการการจอง ขายหน้าร้าน และปิดบิลได้ · การตั้งค่าร้านและคืนเงินเฉพาะเจ้าของร้าน</p>}
       {!tab && <p className="ad-error" role="alert">คุณไม่มีสิทธิ์เข้าถึงเมนูจัดการร้านนี้ กรุณาติดต่อเจ้าของร้าน</p>}
+      {role === "owner" && tab !== "billing" && <BookingQuotaBanner plan={catalog.plan} />}
       <ReadOnly.Provider value={readOnly}>
         {tab === "overview" && <OverviewTab slug={slug} catalog={catalog} onNavigate={show} onOpenBooking={openBooking} onAddBooking={addBooking} />}
         {tab === "bookings" && <BookingsTab key={`${bookingDay ?? "today"}:${focusBooking ?? ""}:${adding}`} slug={slug} catalog={catalog} initialDay={bookingDay} focusId={focusBooking} startAdding={adding > 0} />}
@@ -226,7 +365,10 @@ export default function ShopAdmin({ slug }) {
         {tab === "offerings" && <OfferingsTab slug={slug} catalog={catalog} onSaved={reload} />}
         {tab === "resources" && <ResourcesTab slug={slug} catalog={catalog} onSaved={reload} />}
         {tab === "hours" && <HoursTab slug={slug} catalog={catalog} onSaved={reload} />}
-        {tab === "team" && <TeamTab slug={slug} />}
+        {tab === "team" && <TeamTab slug={slug} catalog={catalog} />}
+        {tab === "billing" && (catalog.shop.brandOwner
+          ? <BillingPanel brandId={catalog.shop.brandId} />
+          : <section className="ad-card"><h2>แพ็กเกจและการชำระเงิน</h2><p className="ad-muted">แพ็กเกจและกระเป๋าเงินเป็นของแบรนด์ · เฉพาะเจ้าของแบรนด์จัดการได้</p></section>)}
       </ReadOnly.Provider>
         </main>
         <MobileTabBar
@@ -301,10 +443,9 @@ function OverviewTab({ slug, catalog, onNavigate, onOpenBooking, onAddBooking })
     <div className="ad-stack ad-overview">
       <div className="ad-overview-day">
         <button type="button" className="ad-icon-btn ad-secondary" onClick={() => setDay(addDays(day, -1))} aria-label="วันก่อนหน้า">‹</button>
-        <label className="ad-overview-date">
+        <DateInput className="ad-date-fill" buttonClassName="ad-overview-date" value={day} onChange={setDay} aria-label="เลือกวัน">
           <span>{isToday ? "วันนี้ · " : ""}{shortDay(day)}</span>
-          <input type="date" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} aria-label="เลือกวัน" />
-        </label>
+        </DateInput>
         <button type="button" className="ad-icon-btn ad-secondary" onClick={() => setDay(addDays(day, 1))} aria-label="วันถัดไป">›</button>
         {!isToday && <button type="button" className="ad-link" onClick={() => setDay(today())}>วันนี้</button>}
       </div>
@@ -513,7 +654,7 @@ function BookingsTab({ slug, catalog, initialDay, focusId = null, startAdding = 
         <div className="ad-row ad-wrap ad-between">
           <div className="ad-row ad-wrap">
             <button type="button" className="ad-secondary ad-icon-btn" onClick={() => setDay(addDays(day, -1))} aria-label="วันก่อนหน้า">‹</button>
-            <input type="date" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} aria-label="วันที่" />
+            <DateInput value={day} onChange={setDay} aria-label="วันที่" />
             <button type="button" className="ad-secondary ad-icon-btn" onClick={() => setDay(addDays(day, 1))} aria-label="วันถัดไป">›</button>
             {day !== today() && <button type="button" className="ad-link" onClick={() => setDay(today())}>วันนี้</button>}
           </div>
@@ -947,6 +1088,16 @@ function LoyaltyTab({ slug, catalog }) {
   const tierName = (rank) => data.tiers.find((t) => t.rank === rank)?.name ?? `ระดับ ${rank + 1}`;
   return (
     <div className="ad-stack ad-loyalty">
+      {!planAllows(catalog, "loyalty") && (
+        <PlanLock>
+          ระบบสมาชิกและคะแนนใช้ได้ในแพ็กเกจ{UPGRADE_FOR.loyalty} ·{" "}
+          {data.program.active
+            ? `โปรแกรมที่เปิดไว้แล้วยังทำงานต่อ แต่ถ้าปิดจะเปิดใหม่ในแพ็กเกจ${catalog.plan.name}ไม่ได้`
+            : data.program.pausedByPlan
+              ? `โปรแกรมพักไว้ตามแพ็กเกจ · สมาชิกและคะแนนอยู่ครบ อายุคะแนนหยุดนับระหว่างพัก · กลับมาทำงานเองเมื่ออัปเกรด`
+              : `แพ็กเกจ${catalog.plan.name}ตั้งค่าไว้ก่อนได้ แต่เปิดใช้ไม่ได้`}
+        </PlanLock>
+      )}
       {/* the programme at a glance: the card members see, whether it is on, the rule, and the numbers */}
       <section className="ad-card ad-loy-hero" aria-label="ภาพรวมบัตรสมาชิก">
         <div className="ad-loy-card">
@@ -1761,7 +1912,7 @@ function BillsTab({ slug, catalog, saleCode = null, onSaleDone = () => {} }) {
         <div className="ad-row ad-wrap ad-between">
           <div className="ad-row ad-wrap">
             <button type="button" className="ad-secondary ad-icon-btn" onClick={() => setDay(addDays(day, -1))} aria-label="วันก่อนหน้า">‹</button>
-            <input type="date" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} aria-label="วันที่" />
+            <DateInput value={day} onChange={setDay} aria-label="วันที่" />
             <button type="button" className="ad-secondary ad-icon-btn" onClick={() => setDay(addDays(day, 1))} aria-label="วันถัดไป">›</button>
             {day !== today() && <button type="button" className="ad-link" onClick={() => setDay(today())}>วันนี้</button>}
           </div>
@@ -2115,11 +2266,11 @@ function BookingForm({ slug, catalog, booking, defaultDate, onClose, onSaved }) 
             </select>
           </label>
         )}
-        <label className="ad-field">{rental ? "วันรับ" : "วันที่"}<input type="date" required value={f.date} onChange={(e) => set({ date: e.target.value })} /></label>
-        <label className="ad-field">{rental ? "เวลารับ (คืนเวลาเดียวกัน)" : "เวลาเริ่ม"}<input type="time" required step={300} value={f.time} onChange={(e) => set({ time: e.target.value })} /></label>
+        <div className="ad-field">{rental ? "วันรับ" : "วันที่"}<DateInput required value={f.date} onChange={(date) => set({ date })} aria-label={rental ? "วันรับ" : "วันที่"} /></div>
+        <div className="ad-field">{rental ? "เวลารับ (คืนเวลาเดียวกัน)" : "เวลาเริ่ม"}<TimeInput required value={f.time} onChange={(time) => set({ time })} aria-label={rental ? "เวลารับ" : "เวลาเริ่ม"} /></div>
       </div>
       <div className="ad-field">
-        เวลาที่ยังว่าง (กดเลือก หรือพิมพ์เวลาเองในช่องเวลาเริ่ม)
+        เวลาที่ยังว่าง (กดเลือก หรือเลือกเวลาเองในช่องเวลาเริ่ม)
         {free === null ? (
           <span className="ad-muted">กำลังดู…</span>
         ) : free.times.length === 0 ? (
@@ -2223,7 +2374,7 @@ function FlowTab({ slug, catalog, version, onSaved }) {
   if (catalog.shop.role !== "owner") return null;
 
   return (
-    <div className="ad-split">
+    <div className="ad-split ad-flow-layout">
       <section className="ad-card">
         <h2>ขั้นตอนจองของลูกค้า</h2>
         <Locked>
@@ -2319,7 +2470,7 @@ function FlowTab({ slug, catalog, version, onSaved }) {
         </Locked>
       </section>
 
-      <section className="ad-card">
+      <section className="ad-card ad-flow-preview">
         <h2>ตัวอย่างที่ลูกค้าจะเห็น {changed && <small className="ad-badge">ยังไม่บันทึก</small>}</h2>
         {flow.entry.length > 1 && <p className="ad-muted">หน้าแรกมีปุ่มให้ลูกค้าเลือก: {flow.entry.map((e) => paths.find((p) => p.entry === e).steps[0].label).join(" หรือ ")}</p>}
         {paths.map((path) => (
@@ -2381,6 +2532,36 @@ function priceSummary(o) {
   return `${o.prices.length > 1 ? "เริ่ม " : ""}${money(base.amount)} ${UNITS[base.unit]}`;
 }
 
+// The add / edit form slides over the list from the right (full screen on phones), so the list
+// underneath never moves (rendered in place: no ancestor of the shell is transformed, so fixed works). "กลับไปรายการ" or Esc closes it; the page behind doesn't scroll meanwhile.
+function EditorSheet({ title, onClose, children }) {
+  const panel = useRef(null);
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("keydown", onKey);
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    panel.current?.focus();
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = overflow;
+    };
+  }, [onClose]);
+  return (
+    <div className="ad-sheet-layer">
+      <div className="ad-sheet-backdrop" aria-hidden="true" />
+      <div className="ad-sheet" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={panel}>
+        <div className="ad-sheet-head">
+          <button type="button" className="ad-sheet-back" onClick={onClose}>← กลับไปรายการ</button>
+          <strong>{title}</strong>
+          <button type="button" className="ad-sheet-x" onClick={onClose} aria-label="ปิด">✕</button>
+        </div>
+        <div className="ad-sheet-body">{children}</div>
+      </div>
+    </div>
+  );
+}
+
 function OfferingsTab({ slug, catalog, onSaved }) {
   const [editing, setEditing] = useState(null);
   const [group, setGroup] = useState(null); // the add-on group being edited
@@ -2399,23 +2580,33 @@ function OfferingsTab({ slug, catalog, onSaved }) {
     setGroup((g) => (g?.id ? structuredClone((catalog.addonGroups ?? []).find((x) => x.id === g.id) ?? null) : null));
   }, [catalog]);
   const groups = catalog.addonGroups ?? [];
+  const closeEditor = useCallback(() => setEditing(null), []);
+  const closeGroup = useCallback(() => setGroup(null), []);
 
   return (
-    <div className="ad-split">
+    <div className="ad-split" data-solo="true">
       <div className="ad-stack">
         <section className="ad-card">
           <div className="ad-row ad-between">
-            <h2>บริการ</h2>
+            <h2>บริการ <small className="ad-count">{catalog.offerings.length}</small></h2>
             {!readOnly && <button className="ad-secondary" onClick={() => open(null)}>+ เพิ่มบริการ</button>}
           </div>
-          {catalog.offerings.length === 0 && <p className="ad-muted">ยังไม่มีบริการ</p>}
-          <ul className="ad-list">
+          {catalog.offerings.length === 0 && <p className="ad-empty">ยังไม่มีบริการ · กด “+ เพิ่มบริการ” เพื่อเริ่ม</p>}
+          <ul className="ad-list ad-tiles">
             {catalog.offerings.map((o) => (
               <li key={o.id}>
-                <button className="ad-list-item" data-active={editing?.id === o.id} data-off={!o.active} onClick={() => open(o)}>
-                  <strong>{o.name}{!o.active && " (ปิดอยู่)"}</strong>
-                  <span className="ad-muted">
-                    {o.durationMode === "days" ? `เช่า ${o.minDays}–${o.maxDays} วัน` : o.durationMode === "fixed" ? minutes(o.durationMinutes) : `${minutes(o.minMinutes)}–${minutes(o.maxMinutes)}`} · {priceSummary(o)}
+                <button className="ad-list-item ad-tile" data-active={editing?.id === o.id} data-off={!o.active} onClick={() => open(o)}>
+                  <ResourceListThumbnail key={o.media?.[0]?.url || "empty"} resource={o} letter />
+                  <span className="ad-tile-body">
+                    <strong>{o.name}</strong>
+                    <span className="ad-muted">
+                      {o.category ? `${o.category} · ` : ""}{o.durationMode === "days" ? `เช่า ${o.minDays}–${o.maxDays} วัน` : o.durationMode === "fixed" ? minutes(o.durationMinutes) : `${minutes(o.minMinutes)}–${minutes(o.maxMinutes)}`}
+                    </span>
+                    <span className="ad-tile-tags">
+                      <span className="ad-tag">{priceSummary(o)}</span>
+                      {o.premium && <span className="ad-tag" data-tone="premium">พรีเมียม</span>}
+                      {!o.active && <span className="ad-tag" data-tone="off">{o.pausedByPlan ? "🔒 พักตามแพ็กเกจ" : "ปิดอยู่"}</span>}
+                    </span>
                   </span>
                 </button>
               </li>
@@ -2425,15 +2616,16 @@ function OfferingsTab({ slug, catalog, onSaved }) {
         <section className="ad-card">
           <div className="ad-row ad-between">
             <h2>ตัวเลือกเสริม</h2>
-            {!readOnly && <button className="ad-secondary" onClick={() => openGroup(null)}>+ เพิ่มกลุ่ม</button>}
+            {!readOnly && planAllows(catalog, "addons") && <button className="ad-secondary" onClick={() => openGroup(null)}>+ เพิ่มกลุ่ม</button>}
           </div>
           <p className="ad-muted">ของที่ลูกค้าเลือกเพิ่มได้ เช่น เช่าไม้ ห้องอาบน้ำ ทรีตเมนต์เพิ่ม · จัดเป็นกลุ่ม แล้วเลือกว่าใช้กับบริการไหน</p>
+          {!planAllows(catalog, "addons") && <PlanLock>ตัวเลือกเสริมใช้ได้ในแพ็กเกจ{UPGRADE_FOR.addons}</PlanLock>}
           {groups.length === 0 && <p className="ad-empty">ยังไม่มีตัวเลือกเสริม</p>}
-          <ul className="ad-list">
+          <ul className="ad-list ad-tiles">
             {groups.map((g) => (
               <li key={g.id}>
                 <button className="ad-list-item" data-active={group?.id === g.id} data-off={!g.active} onClick={() => openGroup(g)}>
-                  <strong>{g.name}{!g.active && " (ปิดอยู่)"}</strong>
+                  <strong>{g.name}{!g.active && (g.pausedByPlan ? " (🔒 พักตามแพ็กเกจ)" : " (ปิดอยู่)")}</strong>
                   <span className="ad-muted">
                     {g.addons.filter((a) => a.active).map((a) => a.name).join(", ") || "ไม่มีตัวเลือกที่เปิดอยู่"} · {pickRule(g)} · ใช้กับ {g.offeringIds.length} บริการ
                   </span>
@@ -2443,8 +2635,16 @@ function OfferingsTab({ slug, catalog, onSaved }) {
           </ul>
         </section>
       </div>
-      {editing && <OfferingEditor key={editing.id ?? "new"} slug={slug} catalog={catalog} initial={editing} onSaved={onSaved} onClose={() => setEditing(null)} />}
-      {group && <AddonGroupEditor key={group.id ?? "new-group"} slug={slug} catalog={catalog} initial={group} onSaved={onSaved} onClose={() => setGroup(null)} />}
+      {editing && (
+        <EditorSheet title={editing.id ? `แก้บริการ · ${editing.name}` : "เพิ่มบริการใหม่"} onClose={closeEditor}>
+          <OfferingEditor key={editing.id ?? "new"} slug={slug} catalog={catalog} initial={editing} onSaved={onSaved} onClose={closeEditor} />
+        </EditorSheet>
+      )}
+      {group && (
+        <EditorSheet title={group.id ? `แก้กลุ่ม · ${group.name}` : "เพิ่มกลุ่มตัวเลือกเสริม"} onClose={closeGroup}>
+          <AddonGroupEditor key={group.id ?? "new-group"} slug={slug} catalog={catalog} initial={group} onSaved={onSaved} onClose={closeGroup} />
+        </EditorSheet>
+      )}
     </div>
   );
 }
@@ -2667,7 +2867,7 @@ function OfferingEditor({ slug, catalog, initial, onSaved, onClose }) {
         <div className="ad-checks">
           <label><input type="radio" checked={o.durationMode === "fixed"} onChange={() => set({ durationMode: "fixed" })} />ตายตัว</label>
           <label><input type="radio" checked={o.durationMode === "customer_choice"} onChange={() => set({ durationMode: "customer_choice", prices: o.prices.map((p) => (p.unit === "per_booking" && p.amount === "" ? { ...p, unit: "per_hour" } : p)) })} />ลูกค้าเลือกเอง (เช่น เช่าสนามรายชั่วโมง)</label>
-          <label><input type="radio" checked={o.durationMode === "days"} onChange={() => set({ durationMode: "days", minDays: o.minDays ?? 1, maxDays: o.maxDays ?? 7, prices: o.prices.map((p) => (p.amount === "" ? { ...p, unit: "per_day" } : p)) })} />หลายวัน (เช่ารายวัน เช่น รถ กล้อง)</label>
+          <label className={!planAllows(catalog, "rentals") && o.durationMode !== "days" ? "ad-disabled" : ""}><input type="radio" disabled={!planAllows(catalog, "rentals") && o.durationMode !== "days"} checked={o.durationMode === "days"} onChange={() => set({ durationMode: "days", minDays: o.minDays ?? 1, maxDays: o.maxDays ?? 7, prices: o.prices.map((p) => (p.amount === "" ? { ...p, unit: "per_day" } : p)) })} />หลายวัน (เช่ารายวัน เช่น รถ กล้อง){!planAllows(catalog, "rentals") && " 🔒 แพ็กเกจโปร"}</label>
         </div>
       </div>
       {o.durationMode === "days" ? (
@@ -2770,8 +2970,8 @@ function OfferingEditor({ slug, catalog, initial, onSaved, onClose }) {
               ))}
             </span>
             <span className="ad-inline">
-              <input type="time" value={p.start ?? ""} onChange={(e) => setPrice(i, { start: e.target.value })} aria-label="ตั้งแต่" />–
-              <input type="time" value={p.end ?? ""} onChange={(e) => setPrice(i, { end: e.target.value })} aria-label="ถึง" />
+              <TimeInput value={p.start ?? ""} onChange={(start) => setPrice(i, { start })} aria-label="ตั้งแต่" />–
+              <TimeInput value={p.end ?? ""} onChange={(end) => setPrice(i, { end })} aria-label="ถึง" />
             </span>
             <button type="button" className="ad-link" onClick={() => set({ prices: o.prices.filter((_, j) => j !== i) })}>ลบ</button>
           </div>
@@ -2855,45 +3055,58 @@ function emptyResource(catalog) {
   };
 }
 
-function ResourceListThumbnail({ resource }) {
+function ResourceListThumbnail({ resource, letter = false }) {
   const item = (Array.isArray(resource.media) ? resource.media : []).find((image) => isSafeMediaUrl(image?.url));
   const [failed, setFailed] = useState(false);
   const demo = item?.url.startsWith("/demo-media/");
-  return <span className="ad-resource-thumbnail">{item && !failed ? <img src={item.url} alt={`${demo ? "ILLUSTRATION · ภาพประกอบ ไม่ใช่ภาพสถานที่จริง · " : ""}${item.alt || resource.name}`} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <span className="ad-muted">{failed ? "โหลดภาพไม่สำเร็จ" : "ยังไม่มีภาพ"}</span>}</span>;
+  return <span className="ad-resource-thumbnail">{item && !failed ? <img src={item.url} alt={`${demo ? "ILLUSTRATION · ภาพประกอบ ไม่ใช่ภาพสถานที่จริง · " : ""}${item.alt || resource.name}`} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : letter && !failed ? <b className="ad-thumb-letter" role="img" aria-label="ยังไม่มีภาพ">{(resource.name || "").match(/[ก-ฮA-Za-z0-9]/)?.[0]?.toUpperCase() ?? "?"}</b> : <span className="ad-muted">{failed ? "โหลดภาพไม่สำเร็จ" : "ยังไม่มีภาพ"}</span>}</span>;
 }
 
 function ResourcesTab({ slug, catalog, onSaved }) {
   const [editing, setEditing] = useState(null);
   const readOnly = useContext(ReadOnly);
   useEffect(() => setEditing((e) => (e?.id ? structuredClone(catalog.resources.find((r) => r.id === e.id) ?? null) : null)), [catalog]);
+  const closeEditor = useCallback(() => setEditing(null), []);
+  const resourceRoom = planRoom(catalog, "resources", catalog.plan?.used?.resources ?? 0);
 
   return (
-    <div className="ad-split">
+    <div className="ad-split" data-solo="true">
+      <div className="ad-stack">
       <section className="ad-card">
         <div className="ad-row ad-between">
-          <h2>ช่าง / สนาม / ห้อง</h2>
-          {!readOnly && <button className="ad-secondary" onClick={() => setEditing(emptyResource(catalog))}>+ เพิ่ม</button>}
+          <h2>ช่าง / สนาม / ห้อง <small className="ad-count">{catalog.resources.length}</small></h2>
+          {!readOnly && <button className="ad-secondary" disabled={resourceRoom.full} onClick={() => setEditing(emptyResource(catalog))}>+ เพิ่ม</button>}
         </div>
         <p className="ad-muted">สิ่งที่ถูกจองแล้วคนอื่นใช้ช่วงเวลาเดียวกันไม่ได้ ความจุมากกว่า 1 = รับหลายคนพร้อมกัน (เช่น คลาสโยคะ 12 ที่)</p>
-        {catalog.resources.length === 0 && <p className="ad-muted">ยังไม่มี</p>}
-        <ul className="ad-list">
+        {resourceRoom.full && <PlanLock compact>แพ็กเกจ{catalog.plan.name}เปิดช่าง/สนาม/ห้องได้ {resourceRoom.limit} รายการ (ทุกสาขารวมกัน) · ปิดรายการที่ไม่ใช้ หรืออัปเกรด</PlanLock>}
+        {catalog.resources.length === 0 && <p className="ad-empty">ยังไม่มี · กด “+ เพิ่ม” เพื่อเริ่ม</p>}
+        <ul className="ad-list ad-tiles">
           {catalog.resources.map((r) => (
             <li key={r.id}>
-              <button className="ad-list-item ad-resource-item" data-active={editing?.id === r.id} data-off={!r.active} onClick={() => setEditing(structuredClone(r))}>
-                <ResourceListThumbnail key={r.media?.[0]?.url || "empty"} resource={r} />
-                <span className="ad-resource-details">
-                <strong>{r.name}{!r.active && " (ปิดอยู่)"}</strong>
-                <span className="ad-muted">
-                  {RESOURCE_KINDS[r.kind] ?? r.kind}{r.capacity > 1 ? ` · ${r.capacity} ที่` : ""} · ทำ {r.offeringIds.length} บริการ
-                </span>
+              <button className="ad-list-item ad-tile" data-active={editing?.id === r.id} data-off={!r.active} onClick={() => setEditing(structuredClone(r))}>
+                <ResourceListThumbnail key={r.media?.[0]?.url || "empty"} resource={r} letter />
+                <span className="ad-tile-body">
+                  <strong>{r.name}</strong>
+                  <span className="ad-muted">{RESOURCE_KINDS[r.kind] ?? r.kind}{r.capacity > 1 ? ` · ${r.capacity} ที่` : ""}</span>
+                  <span className="ad-tile-tags">
+                    <span className="ad-tag">ทำ {r.offeringIds.length} บริการ</span>
+                    {!r.active && <span className="ad-tag" data-tone="off">{r.pausedByPlan ? "🔒 พักตามแพ็กเกจ" : "ปิดอยู่"}</span>}
+                  </span>
                 </span>
               </button>
             </li>
           ))}
         </ul>
       </section>
-      {editing && <ResourceEditor key={editing.id ?? "new"} slug={slug} catalog={catalog} initial={editing} onSaved={onSaved} onClose={() => setEditing(null)} />}
-      {catalog.resources.some((r) => r.active) && <LayoutEditor slug={slug} catalog={catalog} onSaved={onSaved} />}
+      {catalog.resources.some((r) => r.active) && (planAllows(catalog, "layout")
+        ? <LayoutEditor slug={slug} catalog={catalog} onSaved={onSaved} />
+        : <section className="ad-card"><h2>แผนผังที่ลูกค้าเห็น</h2><PlanLock>แผนผังสนามให้ลูกค้าแตะเลือกที่ว่างจากผัง ใช้ได้ในแพ็กเกจ{UPGRADE_FOR.layout}</PlanLock></section>)}
+      </div>
+      {editing && (
+        <EditorSheet title={editing.id ? `แก้ · ${editing.name}` : `เพิ่ม${resourceWord(catalog)}ใหม่`} onClose={closeEditor}>
+          <ResourceEditor key={editing.id ?? "new"} slug={slug} catalog={catalog} initial={editing} onSaved={onSaved} onClose={closeEditor} />
+        </EditorSheet>
+      )}
     </div>
   );
 }
@@ -3096,8 +3309,8 @@ function ResourceEditor({ slug, catalog, initial, onSaved, onClose }) {
                   <td>
                     {dayMode(s) === "custom" && (
                       <span className="ad-inline">
-                        <input type="time" required value={s.start ?? ""} onChange={(e) => setDay(s.dayOfWeek, { start: e.target.value })} aria-label="เริ่มงาน" />–
-                        <input type="time" required value={s.end ?? ""} onChange={(e) => setDay(s.dayOfWeek, { end: e.target.value })} aria-label="เลิกงาน" />
+                        <TimeInput required value={s.start ?? ""} onChange={(start) => setDay(s.dayOfWeek, { start })} aria-label="เริ่มงาน" />–
+                        <TimeInput required value={s.end ?? ""} onChange={(end) => setDay(s.dayOfWeek, { end })} aria-label="เลิกงาน" />
                       </span>
                     )}
                   </td>
@@ -3172,15 +3385,15 @@ function DaysOff({ title, items, add, remove, onSaved }) {
           if (await save.run(() => add(form), "เพิ่มแล้ว")) onSaved();
         }}
       >
-        <input type="date" required min={today()} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} aria-label="วันที่" />
+        <DateInput required min={today()} value={form.date} onChange={(date) => setForm({ ...form, date })} aria-label="วันที่" />
         <select value={form.isFullDay ? "full" : "part"} onChange={(e) => setForm({ ...form, isFullDay: e.target.value === "full" })} aria-label="ช่วง">
           <option value="full">ทั้งวัน</option>
           <option value="part">บางช่วง</option>
         </select>
         {!form.isFullDay && (
           <span className="ad-inline">
-            <input type="time" required value={form.start} onChange={(e) => setForm({ ...form, start: e.target.value })} aria-label="ตั้งแต่" />–
-            <input type="time" required value={form.end} onChange={(e) => setForm({ ...form, end: e.target.value })} aria-label="ถึง" />
+            <TimeInput required value={form.start} onChange={(start) => setForm({ ...form, start })} aria-label="ตั้งแต่" />–
+            <TimeInput required value={form.end} onChange={(end) => setForm({ ...form, end })} aria-label="ถึง" />
           </span>
         )}
         <input placeholder="เหตุผล (ไม่บังคับ)" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} aria-label="เหตุผล" />
@@ -3210,112 +3423,149 @@ function HoursTab({ slug, catalog, onSaved }) {
     if (await save.run(() => api("PUT", shopPath(slug), { ...form, settings }))) onSaved();
   }
 
+  const dirty = JSON.stringify(form) !== JSON.stringify(initial);
+  const sections = [
+    ["set-shop", "ข้อมูลร้าน"],
+    ["set-place", "ที่ตั้ง"],
+    ["set-hours", "เวลาทำการ"],
+    ["set-rules", "กติกาการจอง"],
+    ["set-deposit", "มัดจำ"],
+    ["set-more", "แจ้งเตือน · เอกสาร"],
+    ["set-closures", "วันหยุดร้าน"]
+  ];
+  // the tabs live in the URL hash, so the section menu scrolls instead of linking
+  const jump = (id) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+
   return (
-    <div className="ad-split">
-      <form className="ad-card" onSubmit={submit}>
-        <Locked>
-        <h2>ร้าน</h2>
-        <div className="ad-grid">
-          <label className="ad-field">ชื่อร้าน<input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
-          <label className="ad-field">
-            ประเภท
-            <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
-              {Object.entries(SHOP_KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          </label>
-        </div>
-        <MediaEditor slug={slug} disabled={save.busy} label="ภาพร้าน" value={form.media} onChange={(media) => setForm((f) => ({ ...f, media }))} />
-        <label className="ad-field">
-          เกี่ยวกับร้าน (ไม่บังคับ · ลูกค้าเห็นในหน้าจอง)
-          <textarea rows={3} maxLength={1000} value={form.about} placeholder="เช่น สนามหญ้าเทียมมาตรฐาน 7 คน เปิดถึงเที่ยงคืน ใกล้ BTS" onChange={(e) => setForm({ ...form, about: e.target.value })} />
-        </label>
-        <label className="ad-field">
-          ที่อยู่ร้าน (ลูกค้าเห็นในหน้าจอง และใช้กับปุ่ม “นำทางไปร้าน”)
-          <textarea rows={2} maxLength={300} value={form.address} placeholder="เช่น 99/9 ซ.สุขุมวิท 77 แขวงอ่อนนุช เขตสวนหลวง กรุงเทพฯ" onChange={(e) => setForm({ ...form, address: e.target.value })} />
-        </label>
-        <label className="ad-field">
-          ลิงก์แผนที่ (ไม่บังคับ · แม่นกว่าที่อยู่)
-          <input type="url" inputMode="url" maxLength={500} value={form.mapUrl} placeholder="https://maps.app.goo.gl/…" onChange={(e) => setForm({ ...form, mapUrl: e.target.value })} />
-          <span className="ad-muted">เปิด Google Maps → ค้นหาร้าน → แชร์ → คัดลอกลิงก์ แล้ววางที่นี่ · ไม่ใส่ ปุ่มนำทางจะค้นหาจากที่อยู่</span>
-        </label>
-        <div className="ad-field">
-          สิ่งอำนวยความสะดวก (ลูกค้าเห็นเป็นไอคอนในหน้าจอง)
-          <div className="ad-checks ad-amenities">
-            {AMENITIES.map((a) => (
-              <label key={a.code}>
-                <input
-                  type="checkbox"
-                  checked={form.amenities.includes(a.code)}
-                  onChange={(e) => setForm((f) => ({ ...f, amenities: e.target.checked ? [...f.amenities, a.code] : f.amenities.filter((c) => c !== a.code) }))}
-                />
-                <span aria-hidden="true">{a.icon}</span> {a.label}
+    <div className="ad-settings">
+      <nav className="ad-settings-nav" aria-label="หมวดการตั้งค่า">
+        {sections.map(([id, label]) => <button key={id} type="button" onClick={() => jump(id)}>{label}</button>)}
+      </nav>
+      <div className="ad-stack">
+        <form className="ad-stack" onSubmit={submit}>
+          <Locked>
+          <section className="ad-card" id="set-shop">
+            <div className="ad-card-head"><h2>ข้อมูลร้าน</h2><p className="ad-muted">ชื่อ รูป และคำแนะนำร้านที่ลูกค้าเห็นในหน้าจอง</p></div>
+            <div className="ad-grid">
+              <label className="ad-field">ชื่อร้าน<input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+              <label className="ad-field">
+                ประเภท
+                <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
+                  {Object.entries(SHOP_KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
               </label>
-            ))}
+            </div>
+            <MediaEditor slug={slug} disabled={save.busy} label="ภาพร้าน" value={form.media} onChange={(media) => setForm((f) => ({ ...f, media }))} />
+            <label className="ad-field">
+              เกี่ยวกับร้าน (ไม่บังคับ · ลูกค้าเห็นในหน้าจอง)
+              <textarea rows={3} maxLength={1000} value={form.about} placeholder="เช่น สนามหญ้าเทียมมาตรฐาน 7 คน เปิดถึงเที่ยงคืน ใกล้ BTS" onChange={(e) => setForm({ ...form, about: e.target.value })} />
+            </label>
+          </section>
+          <section className="ad-card" id="set-place">
+            <div className="ad-card-head"><h2>ที่ตั้งและสิ่งอำนวยความสะดวก</h2></div>
+            <label className="ad-field">
+              ที่อยู่ร้าน (ลูกค้าเห็นในหน้าจอง และใช้กับปุ่ม “นำทางไปร้าน”)
+              <textarea rows={2} maxLength={300} value={form.address} placeholder="เช่น 99/9 ซ.สุขุมวิท 77 แขวงอ่อนนุช เขตสวนหลวง กรุงเทพฯ" onChange={(e) => setForm({ ...form, address: e.target.value })} />
+            </label>
+            <label className="ad-field">
+              ลิงก์แผนที่ (ไม่บังคับ · แม่นกว่าที่อยู่)
+              <input type="url" inputMode="url" maxLength={500} value={form.mapUrl} placeholder="https://maps.app.goo.gl/…" onChange={(e) => setForm({ ...form, mapUrl: e.target.value })} />
+              <span className="ad-muted">เปิด Google Maps → ค้นหาร้าน → แชร์ → คัดลอกลิงก์ แล้ววางที่นี่ · ไม่ใส่ ปุ่มนำทางจะค้นหาจากที่อยู่</span>
+            </label>
+            <div className="ad-field">
+              สิ่งอำนวยความสะดวก (ลูกค้าเห็นเป็นไอคอนในหน้าจอง)
+              <div className="ad-checks ad-amenities">
+                {AMENITIES.map((a) => (
+                  <label key={a.code}>
+                    <input
+                      type="checkbox"
+                      checked={form.amenities.includes(a.code)}
+                      onChange={(e) => setForm((f) => ({ ...f, amenities: e.target.checked ? [...f.amenities, a.code] : f.amenities.filter((c) => c !== a.code) }))}
+                    />
+                    <span aria-hidden="true">{a.icon}</span> {a.label}
+                  </label>
+                ))}
+              </div>
+            </div>
+          </section>
+          <section className="ad-card" id="set-hours">
+            <div className="ad-card-head"><h2>เวลาทำการ</h2><p className="ad-muted">ติ๊ก “เปิด” วันที่ร้านเปิด · “ใช้กับทุกวัน” คัดลอกเวลาไปวันอื่น</p></div>
+            <table className="ad-table">
+              <tbody>
+                {form.hours.map((h) => (
+                  <tr key={h.dayOfWeek}>
+                    <td>{DAYS[h.dayOfWeek]}</td>
+                    <td><label className="ad-check"><input type="checkbox" checked={h.isOpen} onChange={(e) => setDay(h.dayOfWeek, { isOpen: e.target.checked })} />เปิด</label></td>
+                    <td>
+                      {h.isOpen && (
+                        <span className="ad-inline">
+                          <TimeInput required value={h.open} onChange={(open) => setDay(h.dayOfWeek, { open })} aria-label={`เปิดวัน${DAYS[h.dayOfWeek]}`} />–
+                          <TimeInput required value={h.close} onChange={(close) => setDay(h.dayOfWeek, { close })} aria-label={`ปิดวัน${DAYS[h.dayOfWeek]}`} />
+                        </span>
+                      )}
+                    </td>
+                    <td>
+                      {h.isOpen && (
+                        <button type="button" className="ad-link ad-nowrap" onClick={() => copyHours(h)} title={`ใช้เวลา ${h.open}–${h.close} กับทุกวัน`}>
+                          ใช้กับทุกวัน
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+          <section className="ad-card" id="set-rules">
+            <div className="ad-card-head"><h2>กติกาการจอง</h2></div>
+            <div className="ad-grid">
+              <label className="ad-field">จองล่วงหน้าอย่างน้อย (นาที)<input type="number" min={0} required value={form.settings.minLeadMinutes} onChange={(e) => setSetting("minLeadMinutes", e.target.value)} /></label>
+              <label className="ad-field">เวลาเริ่มทุก ๆ (นาที)<input type="number" min={5} required value={form.settings.slotIntervalMinutes} onChange={(e) => setSetting("slotIntervalMinutes", e.target.value)} /></label>
+              <label className="ad-field">เปิดให้จองล่วงหน้า (วัน)<input type="number" min={1} max={365} required value={form.settings.maxAdvanceDays} onChange={(e) => setSetting("maxAdvanceDays", e.target.value)} /></label>
+            </div>
+            <h3>ลูกค้าเปลี่ยนการจองเอง</h3>
+            <p className="ad-muted">หลังจอง ลูกค้าได้ลิงก์ของการจองนั้น ใช้ดู เลื่อน หรือยกเลิกเองได้ตามที่ร้านอนุญาต</p>
+            <div className="ad-grid">
+              <label className="ad-check"><input type="checkbox" checked={form.settings.customerCanReschedule} onChange={(e) => setSetting("customerCanReschedule", e.target.checked)} />ให้ลูกค้าเลื่อนนัดเอง</label>
+              <label className="ad-check"><input type="checkbox" checked={form.settings.customerCanCancel} onChange={(e) => setSetting("customerCanCancel", e.target.checked)} />ให้ลูกค้ายกเลิกเอง</label>
+              <label className="ad-field">
+                ทำได้ถึงก่อนนัด (ชั่วโมง)
+                <input type="number" min={0} max={720} required value={form.settings.customerChangeCutoffHours} onChange={(e) => setSetting("customerChangeCutoffHours", e.target.value)} />
+              </label>
+            </div>
+          </section>
+          <section className="ad-card" id="set-deposit">
+            <DepositSettings settings={form.settings} setSetting={setSetting} />
+          </section>
+          <section className="ad-card" id="set-more">
+            <div className="ad-card-head"><h2>แจ้งเตือนลูกค้าทาง LINE</h2></div>
+            <p className="ad-muted">ลูกค้าที่จองผ่าน LINE ได้การ์ดยืนยันทันที และการ์ดเตือนนัด 1 วันก่อน กับ 2 ชั่วโมงก่อนถึงเวลา (ต้องเป็นเพื่อนกับ LINE OA ของ Kiwmee)</p>
+            <label className="ad-check"><input type="checkbox" checked={form.settings.lineReminders !== false} onChange={(e) => setSetting("lineReminders", e.target.checked)} />ส่งการ์ดเตือนนัด</label>
+            <h3>เอกสารประกอบการเช่า</h3>
+            <p className="ad-muted">รูปบัตรประชาชน/ใบขับขี่ที่ลูกค้าส่งมา (เฉพาะบริการที่ติ๊ก “ขอเอกสาร”) เก็บแบบเข้ารหัส เห็นได้เฉพาะคนในร้าน และลบเองอัตโนมัติตามนี้ · ยกเลิกการจอง = ลบทันที</p>
+            <label className="ad-field ad-short">
+              เก็บไว้กี่วันหลังคืนของ
+              <input type="number" min={1} max={365} value={form.settings.documentRetentionDays ?? 30} onChange={(e) => setSetting("documentRetentionDays", e.target.value)} />
+            </label>
+          </section>
+          <div className="ad-savebar" data-dirty={dirty}>
+            <span className="ad-savebar-note">{dirty ? "มีการแก้ไขที่ยังไม่บันทึก" : "บันทึกล่าสุดแล้ว"}</span>
+            <Status save={save} />
+            {dirty && <button type="button" className="ad-secondary" disabled={save.busy} onClick={() => setForm(initial)}>ยกเลิก</button>}
+            <button className="ad-primary" disabled={save.busy || !dirty}>บันทึกการตั้งค่า</button>
           </div>
-        </div>
-        <h2>เวลาทำการ</h2>
-        <table className="ad-table">
-          <tbody>
-            {form.hours.map((h) => (
-              <tr key={h.dayOfWeek}>
-                <td>{DAYS[h.dayOfWeek]}</td>
-                <td><label className="ad-check"><input type="checkbox" checked={h.isOpen} onChange={(e) => setDay(h.dayOfWeek, { isOpen: e.target.checked })} />เปิด</label></td>
-                <td>
-                  {h.isOpen && (
-                    <span className="ad-inline">
-                      <input type="time" required value={h.open} onChange={(e) => setDay(h.dayOfWeek, { open: e.target.value })} aria-label={`เปิดวัน${DAYS[h.dayOfWeek]}`} />–
-                      <input type="time" required value={h.close} onChange={(e) => setDay(h.dayOfWeek, { close: e.target.value })} aria-label={`ปิดวัน${DAYS[h.dayOfWeek]}`} />
-                    </span>
-                  )}
-                </td>
-                <td>
-                  {h.isOpen && (
-                    <button type="button" className="ad-link ad-nowrap" onClick={() => copyHours(h)} title={`ใช้เวลา ${h.open}–${h.close} กับทุกวัน`}>
-                      ใช้กับทุกวัน
-                    </button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <h2>กติกาการจอง</h2>
-        <div className="ad-grid">
-          <label className="ad-field">จองล่วงหน้าอย่างน้อย (นาที)<input type="number" min={0} required value={form.settings.minLeadMinutes} onChange={(e) => setSetting("minLeadMinutes", e.target.value)} /></label>
-          <label className="ad-field">เวลาเริ่มทุก ๆ (นาที)<input type="number" min={5} required value={form.settings.slotIntervalMinutes} onChange={(e) => setSetting("slotIntervalMinutes", e.target.value)} /></label>
-          <label className="ad-field">เปิดให้จองล่วงหน้า (วัน)<input type="number" min={1} max={365} required value={form.settings.maxAdvanceDays} onChange={(e) => setSetting("maxAdvanceDays", e.target.value)} /></label>
-        </div>
-        <h2>ลูกค้าเปลี่ยนการจองเอง</h2>
-        <p className="ad-muted">หลังจอง ลูกค้าได้ลิงก์ของการจองนั้น ใช้ดู เลื่อน หรือยกเลิกเองได้ตามที่ร้านอนุญาต</p>
-        <div className="ad-grid">
-          <label className="ad-check"><input type="checkbox" checked={form.settings.customerCanReschedule} onChange={(e) => setSetting("customerCanReschedule", e.target.checked)} />ให้ลูกค้าเลื่อนนัดเอง</label>
-          <label className="ad-check"><input type="checkbox" checked={form.settings.customerCanCancel} onChange={(e) => setSetting("customerCanCancel", e.target.checked)} />ให้ลูกค้ายกเลิกเอง</label>
-          <label className="ad-field">
-            ทำได้ถึงก่อนนัด (ชั่วโมง)
-            <input type="number" min={0} max={720} required value={form.settings.customerChangeCutoffHours} onChange={(e) => setSetting("customerChangeCutoffHours", e.target.value)} />
-          </label>
-        </div>
-        <DepositSettings settings={form.settings} setSetting={setSetting} />
-        <h2>แจ้งเตือนลูกค้าทาง LINE</h2>
-        <p className="ad-muted">ลูกค้าที่จองผ่าน LINE ได้การ์ดยืนยันทันที และการ์ดเตือนนัด 1 วันก่อน กับ 2 ชั่วโมงก่อนถึงเวลา (ต้องเป็นเพื่อนกับ LINE OA ของ Kiwmee)</p>
-        <label className="ad-check"><input type="checkbox" checked={form.settings.lineReminders !== false} onChange={(e) => setSetting("lineReminders", e.target.checked)} />ส่งการ์ดเตือนนัด</label>
-        <h2>เอกสารประกอบการเช่า</h2>
-        <p className="ad-muted">รูปบัตรประชาชน/ใบขับขี่ที่ลูกค้าส่งมา (เฉพาะบริการที่ติ๊ก “ขอเอกสาร”) เก็บแบบเข้ารหัส เห็นได้เฉพาะคนในร้าน และลบเองอัตโนมัติตามนี้ · ยกเลิกการจอง = ลบทันที</p>
-        <label className="ad-field ad-short">
-          เก็บไว้กี่วันหลังคืนของ
-          <input type="number" min={1} max={365} value={form.settings.documentRetentionDays ?? 30} onChange={(e) => setSetting("documentRetentionDays", e.target.value)} />
-        </label>
-        <Status save={save} />
-        <button className="ad-primary" disabled={save.busy}>บันทึก</button>
-        </Locked>
-      </form>
-      <DaysOff
+          </Locked>
+        </form>
+        <div id="set-closures">
+  <DaysOff
         title="วันหยุดร้าน"
         items={catalog.closures}
         add={(body) => api("POST", shopPath(slug, "/closures"), body)}
         remove={(id) => api("DELETE", shopPath(slug, `/closures/${id}`))}
         onSaved={onSaved}
       />
+        </div>
+      </div>
     </div>
   );
 }
@@ -3329,7 +3579,7 @@ function DepositSettings({ settings, setSetting }) {
   const setInfo = (key, value) => setSetting("paymentInfo", { ...info, [key]: value });
   return (
     <>
-      <h2>มัดจำ (โอนเงิน)</h2>
+      <div className="ad-card-head"><h2>มัดจำ (โอนเงิน)</h2></div>
       <p className="ad-muted">เปิดแล้ว การจองออนไลน์จะถูกกันคิวไว้ระหว่างรอลูกค้าโอนและแนบสลิป ร้านตรวจสลิปแล้วกด “ยืนยันมัดจำ” ในหน้าการจอง ยอดมัดจำจะไปอยู่ในบิล</p>
       <div className="ad-grid">
         <label className="ad-field">
@@ -3382,7 +3632,7 @@ function DepositSettings({ settings, setSetting }) {
 const TEAM_ROLES = { owner: "เจ้าของร้าน", staff: "พนักงาน" };
 
 /** Who works at the shop: invite by email, change role, remove (the shop keeps one owner) */
-function TeamTab({ slug }) {
+function TeamTab({ slug, catalog = null }) {
   const [team, setTeam] = useState(null);
   const [error, setError] = useState("");
   const [form, setForm] = useState({ email: "", role: "staff" });
@@ -3474,6 +3724,9 @@ function TeamTab({ slug }) {
           </label>
         </div>
         <Status save={save} />
+        {catalog && planRoom(catalog, "members", catalog.plan?.used?.people ?? 0).full && (
+          <PlanLock compact>แพ็กเกจ{catalog.plan.name}มีบัญชีได้ {catalog.plan.limits.members} คน (รวมคำเชิญที่ยังไม่ตอบ) · อัปเกรดเพื่อเพิ่มคน</PlanLock>
+        )}
         <div className="ad-row">
           <button className="ad-primary" disabled={save.busy}>เชิญ</button>
         </div>

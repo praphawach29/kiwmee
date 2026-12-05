@@ -11,6 +11,7 @@ const { bookingCard, manageLink, openLink, pushLine } = require("./line-notify")
 const { sendExpiryNotices } = require("./loyalty-expiry");
 const { directionsLink } = require("./directions");
 const { renewDuePlans } = require("./wallet");
+const { sendOwnerNotices } = require("./owner-notices");
 
 const KINDS = [
   // kind, from (before the start), until (before the start)
@@ -37,6 +38,7 @@ async function dueReminders(db, now, limit) {
        cross join (values ${KINDS.map((_, i) => `($${i * 3 + 3}::text, $${i * 3 + 4}::interval, $${i * 3 + 5}::interval)`).join(", ")}) k(kind, lead, stop)
       where b.status = 'confirmed'
         and coalesce(s.line_reminders, true)
+        and public.plan_has(public.brand_plan(biz.brand_id), 'reminders')   -- starter and pro (migration …004100)
         and $1::timestamptz >= b.start_at - k.lead and $1::timestamptz < b.start_at - k.stop
         and b.created_at <= b.start_at - k.lead
         and not exists (select 1 from public.booking_reminders r where r.booking_id = b.id and r.kind = k.kind)
@@ -131,6 +133,9 @@ function startReminderLoop(getDb, { everyMs = 5 * 60 * 1000 } = {}) {
         lastRenewalAt = Date.now();
         const renewals = await renewDuePlans();
         if (renewals.renewed) console.log(`[wallet] renewed ${renewals.renewed} plan(s)`);
+        // then tell owners in LINE what is coming (src/v2/owner-notices.js, B8), daytime only
+        const notices = await sendOwnerNotices(getDb());
+        if (notices.sent) console.log(`[owner-notices] sent ${notices.sent}`);
       }
       lastError = null;
     } catch (error) {

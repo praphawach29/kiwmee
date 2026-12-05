@@ -409,7 +409,7 @@ function RevenueSection() {
       </div>
 
       <div className="super-row" style={{ marginBottom: 8 }}>
-        <a className="super-btn" href="/api/super/revenue/export" style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}>↓ ดาวน์โหลด CSV</a>
+        <a className="super-btn super-btn-link" href="/api/super/revenue/export">↓ ดาวน์โหลด CSV</a>
         <span className="super-muted">เปิดใน Excel ได้ · ตัวเลขเดียวกับหน้านี้</span>
       </div>
 
@@ -520,16 +520,16 @@ function TopupsSection() {
                       ? <span className="super-status warn">รอตรวจ</span>
                       : t.status === "credited"
                       ? <span className="super-status ok">เติมแล้ว {Number(t.credit_amount ?? t.amount).toLocaleString("th-TH")} บาท</span>
-                      : <span className="super-status" style={{ background: "#fdf0f0", color: "#b91c1c" }}>ปฏิเสธ</span>
+                      : <span className="super-status err">ปฏิเสธ</span>
                     }
                   </td>
                   <td>
                     {t.status === "pending" && (
                       <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
-                        <button className="super-btn" style={{ padding: "7px 14px", fontSize: 13 }} disabled={Boolean(busy)} onClick={() => act(t.id, "approve")}>
+                        <button className="super-btn super-btn-sm" disabled={Boolean(busy)} onClick={() => act(t.id, "approve")}>
                           {busy === t.id + "approve" ? "กำลังเติม…" : "อนุมัติ"}
                         </button>
-                        <button className="super-btn2" style={{ padding: "7px 14px", fontSize: 13 }} disabled={Boolean(busy)} onClick={() => act(t.id, "reject")}>
+                        <button className="super-btn2 super-btn-sm" disabled={Boolean(busy)} onClick={() => act(t.id, "reject")}>
                           {busy === t.id + "reject" ? "…" : "ปฏิเสธ"}
                         </button>
                       </div>

@@ -235,12 +235,16 @@ const MODE_TEXT = {
   upgrade: "อัปเกรดทันที จ่ายเฉพาะส่วนต่างของวันที่เหลือ · วันหมดอายุเท่าเดิม",
   switch: "เริ่มรอบรายปีวันนี้ หักมูลค่าวันที่เหลือของรอบเดิมแล้ว"
 };
+const BRANCH_BLOCK = { NEEDS_PAID_PLAN: "ต้องมีแพ็กเกจแบบเสียเงินก่อน", MAX_EXTRA_BRANCHES: "ครบ 10 สาขาเสริมแล้ว" };
 const cycleWord = (cycle) => (cycle === "year" ? "1 ปี" : "1 เดือน");
 
-function BuySheet({ brandId, wallet, item, onClose, onDone, onTopup }) {
+export function BuySheet({ brandId, wallet, item, onClose, onDone, onTopup }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState(null);
+  const [note, setNote] = useState("");
+  const needsNote = Boolean(item.service);
+  const noteOk = !needsNote || note.trim().length >= 5;
   const after = wallet.balance - item.amount;
   const short = Math.max(0, item.amount - wallet.balance);
   const quote = item.quote ?? null;
@@ -249,7 +253,7 @@ function BuySheet({ brandId, wallet, item, onClose, onDone, onTopup }) {
     setBusy(true);
     setError("");
     try {
-      const r = await api("POST", `/api/dashboard/brands/${brandId}/wallet/orders`, { sku: item.sku });
+      const r = await api("POST", `/api/dashboard/brands/${brandId}/wallet/orders`, { sku: item.sku, note: needsNote ? note.trim() : undefined });
       setDone(r);
       onDone();
     } catch (e) {
@@ -267,6 +271,8 @@ function BuySheet({ brandId, wallet, item, onClose, onDone, onTopup }) {
           <h2>{done.label}</h2>
           <p>ตัดจากกระเป๋า {money(done.paid)} บาท · คงเหลือ {money(done.balance)} บาท</p>
           {done.plan && <p className="ad-muted">ใช้ได้ถึง {thDate(done.plan.validUntil)}</p>}
+          {done.service && <p className="ad-muted">ส่งเรื่องให้ทีม Kiwmee แล้ว — เราจะตั้งค่าให้และแจ้งกลับเมื่อเสร็จ · ดูสถานะได้ในหน้านี้</p>}
+          {done.extraBranch && <p className="ad-muted">เพิ่มสาขาได้อีก 1 สาขาแล้ว · ต่อพร้อมแพ็กเกจและตัดจากกระเป๋าทุกรอบ (ปิดต่ออายุอัตโนมัติเพื่อหยุดได้)</p>}
           <button type="button" className="ad-primary" onClick={onClose}>เสร็จแล้ว</button>
         </div>
       ) : (
@@ -278,6 +284,14 @@ function BuySheet({ brandId, wallet, item, onClose, onDone, onTopup }) {
             <div><dt>ยอดในกระเป๋า</dt><dd>{money(wallet.balance)} บาท</dd></div>
             <div data-strong="true"><dt>คงเหลือหลังซื้อ</dt><dd>{short ? "—" : `${money(after)} บาท`}</dd></div>
           </dl>
+          {needsNote && (
+            <label className="bl-note">
+              <span>อยากให้ตั้งค่าอะไรให้ (เช่น ชื่อบริการ ราคา ช่าง เวลาทำการ)</span>
+              <textarea rows={4} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} placeholder="เช่น ร้านนวด 3 ห้อง บริการ 5 อย่าง เปิด 10:00–20:00 ทุกวัน" />
+              <small>{note.trim().length}/500 · ทีมงานจะติดต่อกลับทาง LINE/เบอร์ที่ผูกกับบัญชี</small>
+            </label>
+          )}
+          {item.hint && <p className="ad-notice">{item.hint}</p>}
           {quote && (
             <p className="ad-notice">
               {MODE_TEXT[quote.mode]} · ใช้ได้ถึง {thDate(quote.validUntil)} · ต่ออายุอัตโนมัติจากกระเป๋าเมื่อเหลือ 3 วัน (ปิดได้)
@@ -290,7 +304,7 @@ function BuySheet({ brandId, wallet, item, onClose, onDone, onTopup }) {
               <button type="button" className="ad-primary" onClick={() => onTopup(Math.max(wallet.limits.min, Math.ceil(short)))}>เติมเงิน {money(Math.max(wallet.limits.min, Math.ceil(short)))} บาท</button>
             </>
           ) : (
-            <button type="button" className="ad-primary" disabled={busy} onClick={buy}>{busy ? "กำลังซื้อ…" : `ยืนยันจ่าย ${money(item.amount)} บาท`}</button>
+            <button type="button" className="ad-primary" disabled={busy || !noteOk} onClick={buy}>{busy ? "กำลังซื้อ…" : `ยืนยันจ่าย ${money(item.amount)} บาท`}</button>
           )}
         </div>
       )}
@@ -612,7 +626,7 @@ export default function BillingPanel({ brandId }) {
             <Meter label="ตรวจสลิปอัตโนมัติเดือนนี้" used={wallet.usage.slipsUsed} limit={plan.limits.slipChecks + (wallet.usage.slipsPurchased || 0)} unit="ครั้ง" />
             <Meter capacity label="ช่าง / สนาม / ห้องที่เปิดอยู่" used={wallet.counts.resources} limit={plan.limits.resources} />
             <Meter capacity label="บัญชีพนักงาน" used={wallet.counts.members} limit={plan.limits.members} unit="คน" />
-            <Meter capacity label="สาขา" used={wallet.counts.branches} limit={plan.limits.branches} unit="สาขา" />
+            <Meter capacity label="สาขา" used={wallet.counts.branches} limit={wallet.counts.branchCap ?? plan.limits.branches} unit="สาขา" />
           </div>
         </section>
 
@@ -642,15 +656,35 @@ export default function BillingPanel({ brandId }) {
       <section className="ad-card">
         <div className="ad-card-head"><h2>แพ็กเสริม</h2><p className="ad-muted">ซื้อเพิ่มเมื่อใช้เกินโควตาของแพ็กเกจ ใช้ได้ในเดือนที่ซื้อ</p></div>
         <div className="bl-addons">
-          {catalog.addons.map((a) => (
-            <button key={a.sku} type="button" className="bl-addon" onClick={() => setBuying({ sku: a.sku, label: a.label, amount: a.amount })}>
-              <span className="bl-addon-icon" aria-hidden="true">{a.group === "messages" ? "💬" : "🧾"}</span>
-              <span><strong>{a.short}</strong><small>{a.group === "messages" ? "ข้อความ LINE" : "ตรวจสลิปอัตโนมัติ"}</small></span>
-              <b>{money(a.amount)} ฿</b>
-            </button>
-          ))}
+          {catalog.addons.map((a) => {
+            const branch = a.group === "branch" ? wallet.branchQuote : null;
+            const blocked = Boolean(branch?.error);
+            const amount = branch && !branch.error ? branch.amount : a.amount;
+            const icon = { messages: "💬", slips: "🧾", branch: "🏬", service: "🛠️" }[a.group] ?? "➕";
+            const sub = { messages: "ข้อความ LINE", slips: "ตรวจสลิปอัตโนมัติ", branch: blocked ? BRANCH_BLOCK[branch.error] : "ต่อพร้อมแพ็กเกจ · 290 ฿/เดือน", service: "จ่ายครั้งเดียว · ทีม Kiwmee ทำให้" }[a.group];
+            const hint = a.group === "branch" ? `คิดตามวันที่เหลือของรอบ (เต็มรอบ ${money(branch?.cycle === "year" ? 2900 : 290)} บาท) · รอบต่อไปตัดพร้อมแพ็กเกจ` : null;
+            return (
+              <button key={a.sku} type="button" className="bl-addon" disabled={blocked} onClick={() => setBuying({ sku: a.sku, label: a.label, amount, service: a.group === "service", hint })}>
+                <span className="bl-addon-icon" aria-hidden="true">{icon}</span>
+                <span><strong>{a.short}</strong><small>{sub}</small></span>
+                <b>{money(amount)} ฿</b>
+              </button>
+            );
+          })}
         </div>
       </section>
+
+      {(wallet.orders ?? []).filter((o) => o.service_status).length > 0 && (
+        <section className="ad-card">
+          <div className="ad-card-head"><h2>งานตั้งค่าร้านให้</h2></div>
+          {wallet.orders.filter((o) => o.service_status).map((o) => (
+            <div key={o.id} className="bl-entry">
+              <span>{thDate(o.created_at)} · {o.service_note}</span>
+              <b>{o.service_status === "done" ? "✓ เสร็จแล้ว" : "รอทีมงาน"}</b>
+            </div>
+          ))}
+        </section>
+      )}
 
       <section className="ad-card">
         <div className="ad-card-head"><h2>ประวัติการเงิน</h2></div>

@@ -67,13 +67,21 @@ const FEATURE_ROWS = [
 // ทุกแพ็กเกจได้
 const EVERY_PLAN = ["บิล / รายรับ / สแกน QR", "ปฏิทินการจอง", "มัดจำโอนเงิน (ร้านยืนยันเอง)", "การ์ด LINE ยืนยันการจอง"];
 
-// แพ็กเสริมที่ซื้อจากกระเป๋าได้ตอนนี้ (สาขาเพิ่ม / SMS / ตั้งค่าร้านให้ มาใน B6)
+// แพ็กเสริมที่ซื้อจากกระเป๋าได้ตอนนี้ (SMS ยังไม่มี — รอเลือกผู้ให้บริการ, BILLING_PLAN ข้อ 6.4)
 const ADDONS = [
   { sku: "msg:500", amount: 99, label: "ข้อความ LINE เพิ่ม 500", short: "+500 ข้อความ", apply: "messages", count: 500, group: "messages" },
   { sku: "msg:1500", amount: 249, label: "ข้อความ LINE เพิ่ม 1,500", short: "+1,500 ข้อความ", apply: "messages", count: 1500, group: "messages" },
   { sku: "msg:5000", amount: 699, label: "ข้อความ LINE เพิ่ม 5,000", short: "+5,000 ข้อความ", apply: "messages", count: 5000, group: "messages" },
-  { sku: "slip:100", amount: 59, label: "ตรวจสลิปเพิ่ม 100 ครั้ง", short: "+100 ครั้ง", apply: "slips", count: 100, group: "slips" }
+  { sku: "slip:100", amount: 59, label: "ตรวจสลิปเพิ่ม 100 ครั้ง", short: "+100 ครั้ง", apply: "slips", count: 100, group: "slips" },
+  // สาขาเพิ่ม: 290 ต่อเดือน (รายปี 2,900) ต่อพร้อมแพ็กเกจ · ซื้อกลางรอบคิดตามวันที่เหลือ — ดู quoteExtraBranch
+  { sku: "branch:1", amount: 290, label: "สาขาเพิ่ม 1 สาขา", short: "+1 สาขา", apply: "branch", count: 1, group: "branch" },
+  // ตั้งค่าร้านให้: จ่ายครั้งเดียว · ผู้ดูแล Kiwmee ทำให้แล้วกดเสร็จใน /super
+  { sku: "setup:shop", amount: 990, label: "บริการตั้งค่าร้านให้", short: "ตั้งค่าร้านให้", apply: "service", group: "service" }
 ];
+
+// สาขาเพิ่ม (B6): รอบรายเดือน = 290, รายปี = 10 เดือน (เหมือนแพ็กเกจ) · เพิ่มได้ไม่เกิน max
+const EXTRA_BRANCH = { monthly: 290, yearly: 2900, max: 10 };
+const extraBranchPrice = (cycle) => (cycle === "year" ? EXTRA_BRANCH.yearly : EXTRA_BRANCH.monthly);
 
 const planById = (id) => PLANS.find((p) => p.id === id) ?? PLANS[0];
 
@@ -88,7 +96,7 @@ const PLAN_REASON_TEXT = {
   PLAN_FEATURE_LOYALTY: "ระบบสมาชิกและคะแนนใช้ได้ในแพ็กเกจโปรหรือแพ็กเกจสมาชิก",
   PLAN_BOOKINGS_FULL: "ร้านรับจองออนไลน์ครบจำนวนของเดือนนี้แล้ว กรุณาติดต่อร้านโดยตรง",
   PLAN_ONLINE_OFF: "ร้านนี้ไม่ได้เปิดรับจองออนไลน์ กรุณาติดต่อร้านโดยตรง",
-  PLAN_LIMIT: "แพ็กเกจของแบรนด์นี้มีสาขาครบจำนวนแล้ว · อัปเกรดแพ็กเกจเพื่อเพิ่มสาขา"
+  PLAN_LIMIT: "แบรนด์นี้มีสาขาครบจำนวนที่แพ็กเกจรองรับแล้ว · อัปเกรดแพ็กเกจ หรือซื้อ \"สาขาเพิ่ม\" ในหน้าแพ็กเกจและการชำระเงิน"
 };
 
 /** A refusal from the plan guards as the shop should read it, or null for any other error */
@@ -183,6 +191,22 @@ function quotePlan(current, planId, cycle = "month", now = new Date()) {
 }
 
 /**
+ * Adding one extra branch to the paid plan that is running: { amount, validUntil, cycle } — the price
+ * of one branch for the days left in the current period (it is renewed with the plan after that).
+ * Returns { error } when it cannot be bought: NEEDS_PAID_PLAN (free, ended, or a plan Kiwmee gave)
+ * or MAX_EXTRA_BRANCHES.
+ */
+function quoteExtraBranch(current, now = new Date()) {
+  const paid = runningPaid(current, now);
+  if (!paid) return { error: "NEEDS_PAID_PLAN" };
+  if ((Number(paid.extra_branches) || 0) >= EXTRA_BRANCH.max) return { error: "MAX_EXTRA_BRANCHES" };
+  const cycle = paid.cycle === "year" ? "year" : "month";
+  const days = PERIOD_DAYS[cycle];
+  const left = Math.min(days, Math.max(0, (new Date(paid.valid_until) - now) / DAY_MS));
+  return { amount: Math.max(1, Math.ceil((extraBranchPrice(cycle) * left) / days)), validUntil: new Date(paid.valid_until), cycle };
+}
+
+/**
  * What the hourly renewal does for one brand: { action, amount, plan, cycle }
  *   renew  within 3 days of the end (or in grace) and the wallet pays: next period after the end
  *   short  the wallet cannot pay yet (it is tried again every hour)
@@ -200,10 +224,11 @@ function renewalDecision(row, now = new Date()) {
   if (row.autoRenew === false || row.nextPlan === "free") return { ...none, action: "end" };
   const plan = row.nextPlan ?? row.plan;
   const cycle = row.nextCycle ?? row.cycle ?? "month";
-  const amount = priceOf(plan, cycle);
+  const extraBranches = Math.max(0, Number(row.extraBranches) || 0);
+  const amount = priceOf(plan, cycle) + extraBranches * extraBranchPrice(cycle); // extra branches renew with the plan
   if ((Number(row.balance) || 0) >= amount) return { action: "renew", amount, plan, cycle };
   if (end <= now && !graceUntil) return { action: "grace", amount, plan, cycle, graceUntil: addDays(end, GRACE_DAYS) };
   return { action: "short", amount, plan, cycle };
 }
 
-module.exports = { PERIOD_DAYS, RENEW_WITHIN_DAYS, GRACE_DAYS, TRIAL_DAYS, priceOf, quotePlan, renewalDecision, PLAN_REASON_TEXT, planRefusal, PLANS, ADDONS, LIMIT_ROWS, FEATURE_ROWS, EVERY_PLAN, UNLIMITED, planById, buildSkus, planCatalog, PLAN_PRICES, PLAN_MESSAGES };
+module.exports = { EXTRA_BRANCH, extraBranchPrice, quoteExtraBranch, PERIOD_DAYS, RENEW_WITHIN_DAYS, GRACE_DAYS, TRIAL_DAYS, priceOf, quotePlan, renewalDecision, PLAN_REASON_TEXT, planRefusal, PLANS, ADDONS, LIMIT_ROWS, FEATURE_ROWS, EVERY_PLAN, UNLIMITED, planById, buildSkus, planCatalog, PLAN_PRICES, PLAN_MESSAGES };

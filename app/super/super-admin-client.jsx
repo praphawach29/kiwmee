@@ -31,6 +31,7 @@ const NAV = [
   ]},
   { group: "การเงิน", items: [
     { id: "topups", icon: "฿", label: "สลิปรอเติมเงิน" },
+    { id: "services", icon: "🛠", label: "งานตั้งค่าร้านให้" },
     { id: "revenue", icon: "฿", label: "รายงานรายได้" },
   ]},
   { group: "ระบบ", items: [
@@ -215,6 +216,7 @@ export default function SuperAdmin() {
           {page === "line" && <LineSection data={data} error={error} load={load} />}
           {page === "billing" && <BillingSection data={data} error={error} load={load} />}
           {page === "topups" && <TopupsSection />}
+          {page === "services" && <ServicesSection />}
           {page === "revenue" && <RevenueSection />}
           {page === "security" && <SecuritySection data={data} signOut={signOut} signingOut={signingOut} />}
           {page === "admins" && <AdminsSection user={user} />}
@@ -451,6 +453,64 @@ function RevenueSection() {
           </tbody>
         </table>
       </section>
+    </>
+  );
+}
+
+// งาน "ตั้งค่าร้านให้" (990 บาท ครั้งเดียว) ที่ร้านซื้อจากกระเป๋า — ทีมงานทำแล้วกดเสร็จ (migration …004600)
+function ServicesSection() {
+  const [rows, setRows] = useState(null);
+  const [pending, setPending] = useState(0);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const data = await api("GET", "/api/super/wallet/services");
+      setRows(data.services);
+      setPending(data.pending);
+      setError("");
+    } catch (e) {
+      setError(e.message);
+      setRows([]);
+    }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  async function done(id) {
+    setBusy(id);
+    try {
+      await api("POST", "/api/super/wallet/services", { id });
+      await load();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  if (!rows) return <p className="ad-muted">กำลังโหลด…</p>;
+  return (
+    <>
+      <section className="super-card">
+        <h3>งานตั้งค่าร้านให้ <span className={"super-status " + (pending ? "warn" : "ok")}>{pending ? `${pending} งานค้าง` : "ไม่มีงานค้าง"}</span></h3>
+        <p className="super-sub">ร้านจ่ายแล้วจากกระเป๋าและบอกสิ่งที่อยากให้ตั้งค่า — ติดต่อร้านและตั้งค่าให้ แล้วกด "ทำเสร็จแล้ว" (ร้านเห็นสถานะในหน้าแพ็กเกจ)</p>
+        {error && <p className="ad-error" role="alert">{error}</p>}
+      </section>
+      {rows.length === 0 ? (
+        <p className="super-muted">ยังไม่มีรายการ</p>
+      ) : (
+        rows.map((r) => (
+          <section key={r.id} className="super-card">
+            <h3>{r.brand_name} <span className={"super-status " + (r.service_status === "done" ? "ok" : "warn")}>{r.service_status === "done" ? "เสร็จแล้ว" : "รอทำ"}</span></h3>
+            <p className="super-sub">{new Date(r.created_at).toLocaleString("th-TH")} · {Number(r.amount).toLocaleString("th-TH")} บาท</p>
+            <p style={{ whiteSpace: "pre-wrap" }}>{r.service_note}</p>
+            {r.service_status !== "done" && (
+              <button className="super-btn" disabled={Boolean(busy)} onClick={() => done(r.id)}>{busy === r.id ? "กำลังบันทึก…" : "ทำเสร็จแล้ว"}</button>
+            )}
+          </section>
+        ))
+      )}
     </>
   );
 }

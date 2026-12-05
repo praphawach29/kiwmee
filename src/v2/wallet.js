@@ -13,7 +13,7 @@ const { getBookingPool } = require("./db");
 const { getSetting, requirePlatformAdmin, requirePlatformAdminId } = require("./platform-settings");
 const { readSlip, receiverMatch } = require("./slip-check");
 const { promptPayQr } = require("./promptpay");
-const { buildSkus, planCatalog, planById, quotePlan, renewalDecision, PERIOD_DAYS, RENEW_WITHIN_DAYS, PLAN_PRICES, PLAN_MESSAGES } = require("./plans");
+const { buildSkus, planCatalog, planById, quotePlan, quoteExtraBranch, extraBranchPrice, renewalDecision, PERIOD_DAYS, RENEW_WITHIN_DAYS, PLAN_PRICES, PLAN_MESSAGES } = require("./plans");
 
 const DAY = 24 * 3600 * 1000;
 const MIN_TOPUP = 100;
@@ -104,7 +104,7 @@ async function planOf(client, brandId) {
   const { rows: [row] } = await client.query(
     `select p.plan, p.valid_until, (p.valid_until is not null and p.valid_until < now()) as expired,
             public.brand_plan(p.brand_id) as effective, coalesce(p.complimentary, false) as complimentary,
-            p.cycle, p.auto_renew, p.next_plan, p.next_cycle, p.trial, p.grace_until
+            p.cycle, p.auto_renew, p.next_plan, p.next_cycle, p.trial, p.grace_until, p.extra_branches
        from public.brand_plans p where p.brand_id = $1`,
     [brandId]
   );
@@ -173,13 +173,15 @@ async function walletOf(brandId, userId) {
         [brandId]
       ),
       client.query(
-        `select id, sku, amount::float8 as amount, status, created_at from public.wallet_orders
+        `select id, sku, amount::float8 as amount, status, service_status, service_note, created_at from public.wallet_orders
           where brand_id = $1 order by created_at desc limit 10`,
         [brandId]
       ),
       billingInfo(client)
     ]);
     const counts = await brandCounts(client, brandId);
+    const { rows: [cap] } = await client.query("select public.brand_branch_cap($1) as cap", [brandId]);
+    counts.branchCap = cap?.cap ?? null;
     const planDaysLeft = plan.valid_until ? Math.ceil((new Date(plan.valid_until) - new Date()) / DAY) : null;
     return {
       balance: account?.balance ?? 0,
@@ -195,6 +197,7 @@ async function walletOf(brandId, userId) {
       planName: planById(plan.effective).name,
       planDaysLeft,
       counts,
+      branchQuote: quoteExtraBranch(plan),
       payTo: billing.shown,
       limits: { min: MIN_TOPUP, max: MAX_TOPUP }
     };
@@ -300,7 +303,7 @@ async function renewDuePlans(now = new Date()) {
   return ownerTx(async (client) => {
     const { rows } = await client.query(
       `select p.brand_id, p.plan, p.cycle, p.valid_until as "validUntil", p.grace_until as "graceUntil",
-              p.auto_renew as "autoRenew", p.next_plan as "nextPlan", p.next_cycle as "nextCycle",
+              p.auto_renew as "autoRenew", p.next_plan as "nextPlan", p.next_cycle as "nextCycle", p.extra_branches as "extraBranches",
               coalesce(p.complimentary, false) as complimentary, coalesce(a.balance, 0)::float8 as balance
          from public.brand_plans p
          left join public.wallet_accounts a on a.brand_id = p.brand_id
@@ -335,7 +338,7 @@ async function renewDuePlans(now = new Date()) {
         row.brand_id,
         decision.amount,
         order.id,
-        `ต่ออายุแพ็กเกจ${planById(decision.plan).name} ${decision.cycle === "year" ? "1 ปี" : "1 เดือน"} อัตโนมัติ`
+        `ต่ออายุแพ็กเกจ${planById(decision.plan).name} ${decision.cycle === "year" ? "1 ปี" : "1 เดือน"} อัตโนมัติ${row.extraBranches > 0 ? ` (รวมสาขาเพิ่ม ${row.extraBranches})` : ""}`
       ]);
       // the next period runs on from the end (grace days already used are part of it)
       await client.query(
@@ -371,10 +374,22 @@ async function planQuote(client, brandId, item, now = new Date()) {
 
 const PLAN_MODE_TEXT = { new: "", after_free: " (ต่อจากช่วงใช้ฟรี)", renew: " (ต่ออายุ)", upgrade: " (อัปเกรด จ่ายส่วนต่าง)", switch: " (เปลี่ยนเป็นรายปี หักส่วนที่เหลือ)" };
 
-/** Buy a plan period or an add-on pack from the balance. */
-async function buy(brandId, userId, sku) {
+const BRANCH_REFUSAL = {
+  NEEDS_PAID_PLAN: "สาขาเพิ่มต่อพร้อมแพ็กเกจแบบเสียเงิน — ซื้อแพ็กเกจเริ่มต้น/โปร/สมาชิกก่อน (แพ็กเกจฟรี ช่วงทดลอง และแพ็กเกจที่ Kiwmee ให้ฟรีใช้ไม่ได้)",
+  MAX_EXTRA_BRANCHES: "ซื้อสาขาเพิ่มได้สูงสุด 10 สาขา — ติดต่อ Kiwmee หากต้องการมากกว่านี้"
+};
+
+/**
+ * Buy a plan period, an add-on pack, an extra branch or the set-up service from the balance.
+ * `input.note` = what the owner wants done, for the set-up service.
+ */
+async function buy(brandId, userId, sku, input = {}) {
   const item = SKUS[sku];
   if (!item) throw badRequest("ไม่พบสินค้านี้");
+  const serviceNote = item.apply === "service" ? String(input?.note ?? "").trim() : null;
+  if (item.apply === "service" && (serviceNote.length < 5 || serviceNote.length > 500)) {
+    throw badRequest("บอกเราสั้น ๆ (5–500 ตัวอักษร) ว่าอยากให้ตั้งค่าอะไรให้");
+  }
 
   return ownerTx(async (client) => {
     await assertOwner(client, brandId, userId);
@@ -386,9 +401,18 @@ async function buy(brandId, userId, sku) {
       amount = plan.quote.amount;
       label = `${item.label}${PLAN_MODE_TEXT[plan.quote.mode] ?? ""}`;
     }
+    let branch = null;
+    if (item.apply === "branch") {
+      await client.query("select 1 from public.brand_plans where brand_id = $1 for update", [brandId]);
+      branch = quoteExtraBranch(await planOf(client, brandId));
+      if (branch.error) throw new AppError("INVALID", BRANCH_REFUSAL[branch.error], 422, { reason: branch.error });
+      amount = branch.amount;
+      label = `${item.label} (คิดตามวันที่เหลือของรอบ)`;
+    }
     const { rows: [order] } = await client.query(
-      "insert into public.wallet_orders (brand_id, sku, amount, created_by) values ($1, $2, $3, $4) returning id",
-      [brandId, sku, amount, userId]
+      `insert into public.wallet_orders (brand_id, sku, amount, created_by, service_status, service_note)
+       values ($1, $2, $3, $4, $5, $6) returning id`,
+      [brandId, sku, amount, userId, serviceNote ? "pending" : null, serviceNote]
     );
     let charged;
     try {
@@ -421,6 +445,9 @@ async function buy(brandId, userId, sku) {
     if (item.apply === "messages") {
       await client.query("select public.usage_add($1, 0, 0, 0, $2)", [brandId, item.count]);
     }
+    if (item.apply === "branch") {
+      await client.query("update public.brand_plans set extra_branches = extra_branches + 1 where brand_id = $1", [brandId]);
+    }
     const { rows: [usage] } = await client.query(
       `select messages_used, messages_included, messages_purchased, slips_used from public.usage_counters
         where brand_id = $1 and period = date_trunc('month', (now() at time zone 'Asia/Bangkok'))::date`,
@@ -428,7 +455,9 @@ async function buy(brandId, userId, sku) {
     );
     return {
       sku, label, paid: amount, balance: charged, orderId: order.id, usage: usage ?? null,
-      plan: plan ? { mode: plan.quote.mode, validUntil: plan.quote.validUntil, cycle: plan.quote.cycle } : null
+      plan: plan ? { mode: plan.quote.mode, validUntil: plan.quote.validUntil, cycle: plan.quote.cycle } : null,
+      service: item.apply === "service",
+      extraBranch: item.apply === "branch"
     };
   });
 }
@@ -577,4 +606,41 @@ async function reviewTopup(adminUserId, topupId, action) {
   });
 }
 
-module.exports = { ownerTx, topupQr, brandCounts, setPlanOptions, SKUS, PLAN_MESSAGES, PLAN_PRICES, renewalDecision, renewDuePlans, quotaOf, messageAllowed, allowanceForBusiness, walletOf, submitTopup, buy, judgeTopup, recordMessages, recordSlipCheck, meterMessage, listTopups, reviewTopup, MIN_TOPUP, MAX_TOPUP };
+/** Orders for the "set up my shop" service, pending first — for the platform admin. */
+async function listServices(userId, { limit = 100 } = {}) {
+  return ownerTx(async (client) => {
+    await requirePlatformAdminId(client, userId);
+    const { rows } = await client.query(
+      `select o.id, o.amount::float8 as amount, o.service_status, o.service_note, o.created_at, o.service_done_at,
+              b.id as brand_id, b.name as brand_name,
+              (select count(*)::int from public.wallet_orders p where p.service_status = 'pending') as pending_count
+         from public.wallet_orders o join public.brands b on b.id = o.brand_id
+        where o.service_status is not null
+        order by (o.service_status = 'pending') desc, o.created_at desc
+        limit $1`,
+      [Math.min(Math.max(Number(limit) || 100, 1), 300)]
+    );
+    return { services: rows, pending: rows[0]?.pending_count ?? 0 };
+  });
+}
+
+/** Mark a set-up order done (safe to repeat). Only a platform admin can do this. */
+async function completeService(adminUserId, orderId) {
+  return ownerTx(async (client) => {
+    await requirePlatformAdminId(client, adminUserId);
+    const { rows: [order] } = await client.query(
+      "select id, service_status from public.wallet_orders where id = $1 and service_status is not null for update",
+      [orderId]
+    );
+    if (!order) throw notFound("ไม่พบงานตั้งค่าร้านนี้");
+    if (order.service_status !== "done") {
+      await client.query(
+        "update public.wallet_orders set service_status = 'done', service_done_at = now(), service_done_by = $2 where id = $1",
+        [orderId, adminUserId]
+      );
+    }
+    return { id: orderId, status: "done", already: order.service_status === "done" };
+  });
+}
+
+module.exports = { listServices, completeService, ownerTx, topupQr, brandCounts, setPlanOptions, SKUS, PLAN_MESSAGES, PLAN_PRICES, renewalDecision, renewDuePlans, quotaOf, messageAllowed, allowanceForBusiness, walletOf, submitTopup, buy, judgeTopup, recordMessages, recordSlipCheck, meterMessage, listTopups, reviewTopup, MIN_TOPUP, MAX_TOPUP };

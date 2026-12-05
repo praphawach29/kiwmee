@@ -1300,6 +1300,11 @@
 .bl-addon > span:nth-child(2) { display: grid; }
 .bl-addon small { color: var(--muted); font-size: 12px; }
 .bl-addon b { color: var(--grape-deep); white-space: nowrap; }
+.bl-addon:disabled { opacity: .55; cursor: not-allowed; }
+.bl-addon:disabled:hover { border-color: var(--line); }
+.bl-note { display: grid; gap: 6px; margin: 12px 0; font-size: 14px; }
+.bl-note textarea { width: 100%; min-height: 96px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; font-size: 16px; resize: vertical; }
+.bl-note small { color: var(--muted); font-size: 12px; }
 .bl-addon-icon, .bl-entry-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--selected); font-size: 18px; }
 .bl-entry { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line-soft, var(--line)); }
 .bl-entry:last-child { border-bottom: 0; }

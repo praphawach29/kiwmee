@@ -89,6 +89,20 @@ async function listBrands(client) {
              and u.period = date_trunc('month', (now() at time zone 'Asia/Bangkok'))::date
       order by br.name`
   );
+  // brands that paused the caller because the plan has no seat for them (migration …004700) — the
+  // caller cannot see those brands any more, so this says why; a database without it just has none
+  let paused = [];
+  await client.query("savepoint paused_brands");
+  try {
+    ({ rows: paused } = await client.query("select brand_id, brand_name from public.my_paused_brands()"));
+    await client.query("release savepoint paused_brands");
+  } catch (error) {
+    if (error.code !== "42883" && error.code !== "42P01") throw error;
+    await client.query("rollback to savepoint paused_brands");
+  }
+  const pausedEntries = paused
+    .filter((p) => !rows.some((r) => r.id === p.brand_id))
+    .map((p) => ({ id: p.brand_id, name: p.brand_name, paused: true, owner: false, plan: "free", planName: "", shops: [] }));
   return rows.map((r) => {
     // how much of this month's LINE messages the brand used (shown in /dashboard; nothing is blocked)
     const quota = quotaOf(r.plan, {
@@ -112,7 +126,7 @@ async function listBrands(client) {
       quotaLevel: quota.level,
       shops: r.shops
     };
-  });
+  }).concat(pausedEntries);
 }
 
 async function renameBrand(client, id, input = {}) {

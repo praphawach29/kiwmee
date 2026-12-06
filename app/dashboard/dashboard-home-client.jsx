@@ -245,7 +245,14 @@ function Shops() {
   return (
     <div id="merchant-shops" className="merchant-shops ad-stack">
       {brands.map((b) => (
-        <BrandCard key={b.id} brand={b} brands={brands} onChanged={load} />
+        b.paused ? (
+          <section key={b.id} className="ad-card" role="status">
+            <h2>{b.name}</h2>
+            <p className="ad-notice">🔒 บัญชีของคุณถูกพักชั่วคราว เพราะแพ็กเกจของแบรนด์นี้มีบัญชีพนักงานเต็มจำนวนแล้ว · ข้อมูลและสิทธิ์ของคุณยังอยู่ครบ จะกลับมาเองเมื่อเจ้าของแบรนด์อัปเกรดแพ็กเกจหรือมีที่ว่าง — ติดต่อเจ้าของร้านได้เลย</p>
+          </section>
+        ) : (
+          <BrandCard key={b.id} brand={b} brands={brands} onChanged={load} />
+        )
       ))}
       {!showCreate && (
         <button type="button" id="merchant-create" className="ad-secondary merchant-create-open" onClick={() => setCreating(true)}>

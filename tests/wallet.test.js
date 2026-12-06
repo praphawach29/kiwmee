@@ -46,7 +46,7 @@ test("no EasySlip key means no verdict — the slip waits for a human", () => {
 test("the wallet prices match the package table", () => {
   assert.deepEqual(
     Object.fromEntries(Object.entries(SKUS).map(([sku, item]) => [sku, item.amount])),
-    { "plan:starter": 390, "plan:starter:year": 3900, "plan:pro": 890, "plan:pro:year": 8900, "plan:loyalty": 590, "plan:loyalty:year": 5900, "msg:500": 99, "msg:1500": 249, "msg:5000": 699, "slip:100": 59 }
+    { "plan:starter": 390, "plan:starter:year": 3900, "plan:pro": 890, "plan:pro:year": 8900, "plan:loyalty": 590, "plan:loyalty:year": 5900, "msg:500": 99, "msg:1500": 249, "msg:5000": 699, "slip:100": 59, "branch:1": 290, "setup:shop": 990 }
   );
   assert.equal(MIN_TOPUP, 100);
   assert.equal(MAX_TOPUP, 20000);

@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { PLANS, ADDONS, LIMIT_ROWS, FEATURE_ROWS, buildSkus, planCatalog, planById, PLAN_PRICES, PLAN_MESSAGES } = require("../src/v2/plans");
+const { PLANS, ADDONS, LIMIT_ROWS, FEATURE_ROWS, EXTRA_BRANCH, extraBranchPrice, quoteExtraBranch, buildSkus, planCatalog, planById, PLAN_PRICES, PLAN_MESSAGES } = require("../src/v2/plans");
 const wallet = require("../src/v2/wallet");
 const revenue = require("../src/v2/platform-revenue");
 
@@ -19,8 +19,10 @@ test("SKUs keep the prices shops already pay (no plan sold for free)", () => {
   const skus = buildSkus();
   assert.deepEqual(Object.fromEntries(Object.entries(skus).map(([k, v]) => [k, v.amount])), {
     "plan:starter": 390, "plan:starter:year": 3900, "plan:pro": 890, "plan:pro:year": 8900, "plan:loyalty": 590, "plan:loyalty:year": 5900,
-    "msg:500": 99, "msg:1500": 249, "msg:5000": 699, "slip:100": 59
+    "msg:500": 99, "msg:1500": 249, "msg:5000": 699, "slip:100": 59, "branch:1": 290, "setup:shop": 990
   });
+  assert.equal(skus["branch:1"].apply, "branch");
+  assert.equal(skus["setup:shop"].apply, "service");
   assert.equal(skus["plan:free"], undefined);
   assert.equal(skus["plan:pro"].apply, "plan");
   assert.equal(skus["msg:1500"].count, 1500);
@@ -105,4 +107,41 @@ test("renewalDecision: 3-day window, scheduled changes, auto-renew off, short wa
   assert.equal(renewalDecision({ ...base, validUntil: "2026-10-01T00:00:00Z", graceUntil: "2026-10-08T00:00:00Z" }, NOW).action, "none", "after grace it is free");
   assert.equal(renewalDecision({ ...base, complimentary: true }, NOW).action, "none");
   assert.equal(renewalDecision({ ...base, plan: "free" }, NOW).action, "none");
+});
+
+// ---------- B6: extra branches ----------
+
+const B6_NOW = new Date("2026-12-10T05:00:00Z");
+const paidProB6 = (over = {}) => ({ effective: "pro", cycle: "month", complimentary: false, valid_until: new Date(B6_NOW.getTime() + 30 * 864e5), extra_branches: 0, ...over });
+
+test("an extra branch costs the days left of the current period, a year is ten months", () => {
+  assert.equal(extraBranchPrice("month"), 290);
+  assert.equal(extraBranchPrice("year"), 2900);
+  assert.equal(quoteExtraBranch(paidProB6(), B6_NOW).amount, 290);
+  assert.equal(quoteExtraBranch(paidProB6({ valid_until: new Date(B6_NOW.getTime() + 15 * 864e5) }), B6_NOW).amount, 145);
+  assert.equal(quoteExtraBranch(paidProB6({ valid_until: new Date(B6_NOW.getTime() + 1.5 * 864e5) }), B6_NOW).amount, 15, "rounded up to a whole baht");
+  assert.equal(quoteExtraBranch(paidProB6({ valid_until: new Date(B6_NOW.getTime() + 1000) }), B6_NOW).amount, 1, "never free");
+  const year = quoteExtraBranch(paidProB6({ cycle: "year", valid_until: new Date(B6_NOW.getTime() + 365 * 864e5) }), B6_NOW);
+  assert.deepEqual([year.amount, year.cycle], [2900, "year"]);
+});
+
+test("an extra branch needs a paid plan that is running, and stops at the maximum", () => {
+  for (const current of [
+    { effective: "free", complimentary: false, valid_until: null },
+    paidProB6({ complimentary: true }), // trial / launch offer
+    paidProB6({ valid_until: new Date(B6_NOW.getTime() - 1000) }),
+    null
+  ]) assert.equal(quoteExtraBranch(current, B6_NOW).error, "NEEDS_PAID_PLAN");
+  assert.equal(quoteExtraBranch(paidProB6({ extra_branches: EXTRA_BRANCH.max }), B6_NOW).error, "MAX_EXTRA_BRANCHES");
+  assert.equal(quoteExtraBranch(paidProB6({ extra_branches: EXTRA_BRANCH.max - 1 }), B6_NOW).error, undefined);
+});
+
+test("extra branches renew with the plan: they are added to the amount the wallet must cover", () => {
+  const due = { plan: "pro", cycle: "month", validUntil: new Date(B6_NOW.getTime() + 864e5), balance: 890, autoRenew: true, complimentary: false };
+  assert.deepEqual(renewalDecision(due, B6_NOW).amount, 890);
+  assert.equal(renewalDecision({ ...due, extraBranches: 2 }, B6_NOW).amount, 890 + 2 * 290);
+  assert.equal(renewalDecision({ ...due, extraBranches: 2 }, B6_NOW).action, "short", "890 does not cover plan + 2 branches");
+  assert.equal(renewalDecision({ ...due, extraBranches: 2, balance: 1470 }, B6_NOW).action, "renew");
+  assert.equal(renewalDecision({ ...due, cycle: "year", extraBranches: 1, balance: 20000 }, B6_NOW).amount, 8900 + 2900);
+  assert.equal(renewalDecision({ ...due, extraBranches: 3, nextPlan: "free" }, B6_NOW).action, "end", "no plan, no extra branches charged");
 });

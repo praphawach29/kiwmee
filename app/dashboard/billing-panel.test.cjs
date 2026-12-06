@@ -92,3 +92,16 @@ test('LINE notices (B8): a button to link when not linked; who gets them, a test
   assert.match(on, />เลิกเชื่อม</);
   assert.doesNotMatch(on, />เชื่อม LINE</);
 });
+
+test('buying the set-up service asks what to set up and holds the button until it is said; a branch shows its prorated price', () => {
+  const { BuySheet } = load();
+  const wallet = { balance: 2000, limits: { min: 100, max: 20000 } };
+  const service = render(BuySheet, { brandId: 'b', wallet, item: { sku: 'setup:shop', label: 'บริการตั้งค่าร้านให้', amount: 990, service: true }, onClose() {}, onDone() {}, onTopup() {} });
+  assert.match(service, /<textarea/);
+  assert.match(service, /disabled=""[^>]*>ยืนยันจ่าย 990 บาท</);
+  const branch = render(BuySheet, { brandId: 'b', wallet, item: { sku: 'branch:1', label: 'สาขาเพิ่ม 1 สาขา', amount: 145, hint: 'คิดตามวันที่เหลือของรอบ' }, onClose() {}, onDone() {}, onTopup() {} });
+  assert.doesNotMatch(branch, /<textarea/);
+  assert.match(branch, /คิดตามวันที่เหลือของรอบ/);
+  assert.match(branch, /ยืนยันจ่าย 145 บาท/);
+  assert.doesNotMatch(branch, /disabled=""[^>]*>ยืนยันจ่าย/);
+});

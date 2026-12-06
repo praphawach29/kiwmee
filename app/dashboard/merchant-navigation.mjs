@@ -11,6 +11,7 @@ const CUSTOMERS = [{ id: "reviews", label: "รีวิวลูกค้า", 
 const SETTINGS = [
   { id: "flow", label: "ขั้นตอนจอง", icon: "⇄" },
   { id: "offerings", label: "บริการและราคา", icon: "◈" },
+  { id: "coupons", label: "คูปองส่วนลด", icon: "%" },
   { id: "resources", label: "ช่าง / สนาม", icon: "♧" },
   { id: "hours", label: "ร้านและเวลาทำการ", icon: "◷" },
   { id: "team", label: "พนักงานและสิทธิ์", icon: "☺" },

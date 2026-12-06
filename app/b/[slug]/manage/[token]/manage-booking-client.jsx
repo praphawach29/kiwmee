@@ -97,7 +97,6 @@ export default function ManageBookingClient({ token, initial }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
-  const [copiedCoupon, setCopiedCoupon] = useState(false);
 
   const { shop, booking } = view;
   const api = `/api/b/${shop.slug}/manage/${token}`;
@@ -157,16 +156,6 @@ export default function ManageBookingClient({ token, initial }) {
       setMode(null);
       setNotice("ยกเลิกการจองแล้ว");
     });
-  }
-
-  async function copyCoupon(promoCode) {
-    try {
-      await navigator.clipboard.writeText(promoCode);
-      setCopiedCoupon(true);
-      setTimeout(() => setCopiedCoupon(false), 2000);
-    } catch {
-      setCopiedCoupon(false);
-    }
   }
 
   const open = view.cancel.allowed || view.reschedule.allowed;
@@ -276,8 +265,6 @@ export default function ManageBookingClient({ token, initial }) {
                 )}
               </dl>
             </div>
-
-            {/* ข้อเสนอคูปอง COMEBACK10 ถูกซ่อน: ระบบคูปองยังไม่มี backend (docs/DESIGN_BOOKING_V3_PLAN.md v3-B) */}
 
             <a className="bk-primary bk-center" href={`/b/${shop.slug}`} style={{ textDecoration: "none", width: "100%", justifyContent: "center" }}>
               จองบริการใหม่อีกครั้ง

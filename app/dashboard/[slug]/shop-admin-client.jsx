@@ -364,6 +364,7 @@ export default function ShopAdmin({ slug }) {
         {tab === "reviews" && <ReviewsTab slug={slug} />}
         {tab === "flow" && <FlowTab slug={slug} catalog={catalog} version={version} onSaved={reload} />}
         {tab === "offerings" && <OfferingsTab slug={slug} catalog={catalog} onSaved={reload} />}
+        {tab === "coupons" && <CouponsTab slug={slug} />}
         {tab === "resources" && <ResourcesTab slug={slug} catalog={catalog} onSaved={reload} />}
         {tab === "hours" && <HoursTab slug={slug} catalog={catalog} onSaved={reload} />}
         {tab === "team" && <TeamTab slug={slug} catalog={catalog} />}
@@ -990,6 +991,14 @@ function BookingActions({ actions, busy }) {
 const METHODS = { cash: "เงินสด", transfer: "โอน", card: "บัตร", online: "ออนไลน์" };
 const round2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 
+// coupons (migration …005000): what a code takes off an amount — the same rule as public.coupon_value
+const couponOff = (c, total) => {
+  const t = Math.max(round2(total), 0);
+  const raw = c.kind === "percent" ? Math.min((t * c.value) / 100, c.maxDiscount ?? Infinity) : c.value;
+  return round2(Math.min(t, raw));
+};
+const couponText = (c) => (c.kind === "percent" ? `ลด ${c.value}%${c.maxDiscount ? ` (สูงสุด ${money(c.maxDiscount)})` : ""}` : `ลด ${money(c.value)}`);
+
 /** How the customer paid: one or more lines that must add up to `due` */
 function PaymentLines({ lines, setLines, due }) {
   const paid = round2(lines.reduce((t, l) => t + (Number(l.amount) || 0), 0));
@@ -1090,6 +1099,141 @@ function ReviewsTab({ slug }) {
           </section>
         );
       })}
+    </div>
+  );
+}
+
+// ---------- coupon codes (migration …005000) ----------
+const COUPON_STATUS = { active: ["ใช้ได้", "ok"], off: ["ปิดอยู่", "off"], expired: ["หมดอายุ", "warn"], scheduled: ["ยังไม่เริ่ม", "info"], used_up: ["ใช้ครบแล้ว", "warn"] };
+const NEW_COUPON = { id: null, code: "", title: "", kind: "percent", value: "", maxDiscount: "", minSpend: "", startsOn: "", endsOn: "", maxUses: "", perCustomer: "1", listed: true, active: true };
+const dayText = (d) => new Intl.DateTimeFormat("th-TH", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" }).format(new Date(`${d}T00:00:00Z`));
+
+function couponBody(c) {
+  const num = (v) => (v === "" || v === null || v === undefined ? null : Number(v));
+  return {
+    code: c.code,
+    title: c.title,
+    kind: c.kind,
+    value: Number(c.value),
+    maxDiscount: c.kind === "percent" ? num(c.maxDiscount) : null,
+    minSpend: num(c.minSpend) ?? 0,
+    startsOn: c.startsOn || null,
+    endsOn: c.endsOn || null,
+    maxUses: num(c.maxUses),
+    perCustomer: num(c.perCustomer) ?? 1,
+    listed: c.listed,
+    active: c.active
+  };
+}
+
+function CouponsTab({ slug }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+  const [form, setForm] = useState(null);
+  const save = useSave();
+  const base = shopPath(slug, "/coupons");
+
+  const load = useCallback(async () => {
+    try {
+      setData(await api("GET", base));
+      setError("");
+    } catch (e) {
+      setError(e.message);
+    }
+  }, [base]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  if (error) return <section className="ad-card"><p className="ad-error">{error}</p></section>;
+  if (!data) return <section className="ad-card"><p className="ad-muted">กำลังโหลด…</p></section>;
+  const set = (patch) => setForm((f) => ({ ...f, ...patch }));
+
+  function edit(c) {
+    setForm({ ...NEW_COUPON, ...c, maxDiscount: c.maxDiscount ?? "", minSpend: c.minSpend || "", startsOn: c.startsOn ?? "", endsOn: c.endsOn ?? "", maxUses: c.maxUses ?? "", perCustomer: String(c.perCustomer) });
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    const body = couponBody(form);
+    const ok = await save.run(async () => setData(await api(form.id ? "PUT" : "POST", form.id ? `${base}/${form.id}` : base, body)), form.id ? "บันทึกคูปองแล้ว" : "เพิ่มคูปองแล้ว");
+    if (ok) setForm(null);
+  }
+
+  async function toggle(c) {
+    await save.run(async () => setData(await api("PUT", `${base}/${c.id}`, couponBody({ ...c, active: !c.active }))), c.active ? "ปิดคูปองแล้ว" : "เปิดคูปองแล้ว");
+  }
+
+  return (
+    <div className="ad-stack">
+      <section className="ad-card ad-loy-section">
+        <div className="ad-row ad-between ad-wrap">
+          <div>
+            <h2>คูปองส่วนลด</h2>
+            <p className="ad-muted">ลูกค้ากรอกโค้ดตอนจองคิว หรือร้านเลือกโค้ดตอนปิดบิล · ใช้คู่กับรางวัลจากคะแนนไม่ได้</p>
+          </div>
+          {!form && <button type="button" className="ad-primary" style={{ whiteSpace: "nowrap" }} onClick={() => setForm({ ...NEW_COUPON })}>+ เพิ่มคูปอง</button>}
+        </div>
+        <Status save={save} />
+        {data.coupons.length === 0 && !form && <p className="ad-empty">ยังไม่มีคูปอง</p>}
+        <ul className="ad-rewards">
+          {data.coupons.map((c) => {
+            const [label, tone] = COUPON_STATUS[c.status];
+            return (
+              <li key={c.id} className="ad-reward" data-off={c.status !== "active" || undefined}>
+                <span className="ad-reward-icon" aria-hidden="true">🎟</span>
+                <span className="ad-reward-body">
+                  <strong>{c.title}</strong>
+                  <span className="ad-muted"><b>{c.code}</b> · {couponText(c)}{c.minSpend > 0 ? ` · ขั้นต่ำ ${money(c.minSpend)}` : ""}</span>
+                  <span className="ad-muted">
+                    {c.startsOn || c.endsOn ? `${c.startsOn ? dayText(c.startsOn) : "ตั้งแต่ตอนนี้"} – ${c.endsOn ? dayText(c.endsOn) : "ไม่มีกำหนด"}` : "ไม่มีวันหมดอายุ"}
+                    {` · ใช้แล้ว ${c.used}${c.maxUses ? `/${c.maxUses}` : ""} ครั้ง · คนละ ${c.perCustomer} ครั้ง${c.listed ? "" : " · ซ่อนจากหน้าลูกค้า"}`}
+                  </span>
+                  <span className="ad-status" data-tone={tone}>{label}</span>
+                </span>
+                <span className="ad-reward-cost">
+                  <button type="button" className="ad-link" disabled={save.busy} onClick={() => edit(c)}>แก้ไข</button>
+                  <button type="button" className="ad-link ad-reward-toggle" disabled={save.busy} onClick={() => toggle(c)}>{c.active ? "ปิด" : "เปิดใหม่"}</button>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+        {form && (
+          <form className="ad-loy-new-reward" onSubmit={submit}>
+            <h3>{form.id ? `แก้คูปอง ${form.code}` : "คูปองใหม่"}</h3>
+            <div className="ad-grid">
+              <label className="ad-field">
+                โค้ด (A–Z ตัวเลข 3–20 ตัว) {form.id && "· แก้ไม่ได้"}
+                <input required disabled={Boolean(form.id)} maxLength={20} pattern="[A-Za-z0-9_\-]{3,20}" placeholder="เช่น WELCOME100" value={form.code} onChange={(e) => set({ code: e.target.value.toUpperCase() })} />
+              </label>
+              <label className="ad-field">ชื่อคูปอง<input required maxLength={80} placeholder="เช่น ต้อนรับลูกค้าใหม่" value={form.title} onChange={(e) => set({ title: e.target.value })} /></label>
+              <label className="ad-field">
+                แบบส่วนลด
+                <select value={form.kind} onChange={(e) => set({ kind: e.target.value, maxDiscount: "" })}>
+                  <option value="percent">ลดเป็น %</option>
+                  <option value="baht">ลดเป็นบาท</option>
+                </select>
+              </label>
+              <label className="ad-field">{form.kind === "percent" ? "ลดกี่ %" : "ลดกี่บาท"}<input type="number" required min={form.kind === "percent" ? 1 : 0.01} max={form.kind === "percent" ? 100 : undefined} step="0.01" value={form.value} onChange={(e) => set({ value: e.target.value })} /></label>
+              {form.kind === "percent" && <label className="ad-field">ลดสูงสุด (บาท, ไม่บังคับ)<input type="number" min={1} step="0.01" value={form.maxDiscount} onChange={(e) => set({ maxDiscount: e.target.value })} /></label>}
+              <label className="ad-field">ยอดขั้นต่ำ (บาท, ไม่บังคับ)<input type="number" min={0} step="0.01" value={form.minSpend} onChange={(e) => set({ minSpend: e.target.value })} /></label>
+              <label className="ad-field">ใช้ได้ตั้งแต่ (ไม่บังคับ)<input type="date" value={form.startsOn} onChange={(e) => set({ startsOn: e.target.value })} /></label>
+              <label className="ad-field">ใช้ได้ถึงวันที่ (ไม่บังคับ)<input type="date" value={form.endsOn} min={form.startsOn || undefined} onChange={(e) => set({ endsOn: e.target.value })} /></label>
+              <label className="ad-field">จำกัดจำนวนครั้งรวม (ไม่บังคับ)<input type="number" min={1} step={1} placeholder="ว่าง = ไม่จำกัด" value={form.maxUses} onChange={(e) => set({ maxUses: e.target.value })} /></label>
+              <label className="ad-field">ใช้ได้คนละกี่ครั้ง<input type="number" required min={1} max={100} step={1} value={form.perCustomer} onChange={(e) => set({ perCustomer: e.target.value })} /></label>
+            </div>
+            <label className="ad-check">
+              <input type="checkbox" checked={form.listed} onChange={(e) => set({ listed: e.target.checked })} />
+              แสดงในหน้า "คูปอง" ของลูกค้า (ไม่ติ๊ก = โค้ดลับ ใช้เมื่อลูกค้ารู้โค้ดเท่านั้น)
+            </label>
+            <div className="ad-loy-actions">
+              <button type="button" className="ad-link" onClick={() => setForm(null)}>ยกเลิก</button>
+              <button className="ad-primary" disabled={save.busy}>{form.id ? "บันทึก" : "เพิ่มคูปอง"}</button>
+            </div>
+          </form>
+        )}
+      </section>
     </div>
   );
 }
@@ -1800,9 +1944,12 @@ function MemberBox({ slug, bookingId = null, initialCode = null, onChange }) {
 function CheckoutForm({ slug, booking, onClose, onSaved }) {
   // what is already on the booking's open bill (the deposit the shop confirmed): it counts toward the total
   const alreadyPaid = booking.bill?.status === "open" ? round2(booking.bill.paid) : 0;
-  const owing = (total, reward) => Math.max(round2(round2(total) - (reward ? Math.min(reward.discountBaht, round2(total)) : 0) - alreadyPaid), 0);
+  // a reward from points or a coupon code, never both
+  const owing = (total, reward, coupon = null) => Math.max(round2(round2(total) - (reward ? Math.min(reward.discountBaht, round2(total)) : coupon ? couponOff(coupon, total) : 0) - alreadyPaid), 0);
+  // the code the customer typed when booking comes ready (the desk can change it)
+  const [coupon, setCoupon] = useState(booking.heldCoupon ?? null);
   const [subtotal, setSubtotal] = useState(String(booking.price ?? 0));
-  const [lines, setLines] = useState([{ method: "cash", amount: String(owing(booking.price ?? 0, null)) }]);
+  const [lines, setLines] = useState([{ method: "cash", amount: String(owing(booking.price ?? 0, null, booking.heldCoupon ?? null)) }]);
   const [note, setNote] = useState("");
   const [points, setPoints] = useState({ reward: null });
   const save = useSave();
@@ -1812,24 +1959,31 @@ function CheckoutForm({ slug, booking, onClose, onSaved }) {
     formRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
   }, []);
   const discount = points.reward ? Math.min(points.reward.discountBaht, round2(subtotal)) : 0;
-  const due = owing(subtotal, points.reward);
+  const couponDiscount = !points.reward && coupon ? couponOff(coupon, subtotal) : 0;
+  const clash = Boolean(points.reward && coupon);
+  const due = owing(subtotal, points.reward, coupon);
 
   function changeSubtotal(value) {
     setSubtotal(value);
     // one payment line follows the amount until the shop splits it
-    if (lines.length === 1) setLines([{ ...lines[0], amount: String(owing(value, points.reward)) }]);
+    if (lines.length === 1) setLines([{ ...lines[0], amount: String(owing(value, points.reward, coupon)) }]);
   }
 
   function changePoints(next) {
     setPoints(next);
-    if (lines.length === 1) setLines([{ ...lines[0], amount: String(owing(subtotal, next.reward)) }]);
+    if (lines.length === 1) setLines([{ ...lines[0], amount: String(owing(subtotal, next.reward, coupon)) }]);
+  }
+
+  function changeCoupon(next) {
+    setCoupon(next);
+    if (lines.length === 1) setLines([{ ...lines[0], amount: String(owing(subtotal, points.reward, next)) }]);
   }
 
   async function submit(event) {
     event.preventDefault();
     const ok = await save.run(
-      () => api("POST", shopPath(slug, `/bookings/${booking.id}/checkout`), { subtotal: round2(subtotal), rewardId: points.reward?.id ?? null, payments: toPayments(lines), note }),
-      points.reward ? `ปิดบิลแล้ว · ใช้${points.reward.name}` : "ปิดบิลแล้ว"
+      () => api("POST", shopPath(slug, `/bookings/${booking.id}/checkout`), { subtotal: round2(subtotal), rewardId: points.reward?.id ?? null, couponCode: coupon?.code ?? null, payments: toPayments(lines), note }),
+      points.reward ? `ปิดบิลแล้ว · ใช้${points.reward.name}` : coupon ? `ปิดบิลแล้ว · ใช้โค้ด ${coupon.code}` : "ปิดบิลแล้ว"
     );
     if (ok) onSaved();
   }
@@ -1849,15 +2003,43 @@ function CheckoutForm({ slug, booking, onClose, onSaved }) {
         <label className="ad-field">โน้ต (ไม่บังคับ)<input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} /></label>
       </div>
       {booking.customer.fromLine && <MemberBox slug={slug} bookingId={booking.id} onChange={changePoints} />}
+      <CouponBox slug={slug} coupon={coupon} onChange={changeCoupon} />
+      {clash && <p className="ad-error">เลือกโค้ดส่วนลดหรือรางวัลจากคะแนนอย่างใดอย่างหนึ่ง</p>}
+      {coupon && round2(subtotal) < coupon.minSpend && <p className="ad-error">ยอดยังไม่ถึงขั้นต่ำของโค้ด {coupon.code} ({money(coupon.minSpend)})</p>}
       {discount > 0 && <p className="ad-muted">ส่วนลดจากคะแนน −{money(discount)}</p>}
+      {couponDiscount > 0 && <p className="ad-muted">ส่วนลดจากโค้ด {coupon.code} −{money(couponDiscount)}</p>}
       {alreadyPaid > 0 && <p className="ad-muted" data-testid="checkout-deposit">หักมัดจำที่รับแล้ว −{money(alreadyPaid)}</p>}
       <PaymentLines lines={lines} setLines={setLines} due={due} />
       <Status save={save} />
       <div className="ad-row">
-        <button className="ad-primary" disabled={save.busy}>รับเงิน {money(due)} และปิดบิล</button>
+        <button className="ad-primary" disabled={save.busy || clash}>รับเงิน {money(due)} และปิดบิล</button>
         <button type="button" className="ad-secondary" onClick={onClose}>ยกเลิก</button>
       </div>
     </form>
+  );
+}
+
+/** A coupon on the bill (migration …005000): one of the shop's working codes; the customer's own comes ready */
+function CouponBox({ slug, coupon, onChange }) {
+  const [list, setList] = useState(null);
+  useEffect(() => {
+    api("GET", shopPath(slug, "/coupons")).then((d) => setList(d.coupons), () => setList([]));
+  }, [slug]);
+  if (list === null) return null;
+  const usable = list.filter((c) => c.status === "active");
+  if (!coupon && usable.length === 0) return null;
+  const options = coupon && !usable.some((c) => c.code === coupon.code) ? [...usable, coupon] : usable;
+  return (
+    <div className="ad-member">
+      <label className="ad-field">
+        โค้ดส่วนลด (ไม่บังคับ)
+        <select value={coupon?.code ?? ""} onChange={(e) => onChange(options.find((c) => c.code === e.target.value) ?? null)}>
+          <option value="">ไม่ใช้โค้ด</option>
+          {options.map((c) => <option key={c.code} value={c.code}>{c.code} · {c.title} · {couponText(c)}</option>)}
+        </select>
+      </label>
+      <p className="ad-muted">ใช้คู่กับรางวัลจากคะแนนไม่ได้ · ระบบตรวจสิทธิ์ (หมดอายุ ใช้ครบ) อีกครั้งตอนปิดบิล</p>
+    </div>
   );
 }
 
@@ -1866,24 +2048,32 @@ function SaleForm({ slug, memberCode = null, onClose, onSaved }) {
   const [f, setF] = useState({ title: "", customerName: "", amount: "", note: "" });
   const [lines, setLines] = useState([{ method: "cash", amount: "" }]);
   const [points, setPoints] = useState({ memberCode: null, reward: null });
+  const [coupon, setCoupon] = useState(null);
   const save = useSave();
-  const off = (amount, reward) => (reward ? Math.min(reward.discountBaht, round2(amount)) : 0);
-  const due = round2(round2(f.amount) - off(f.amount, points.reward));
+  // a reward from points or a coupon code, never both
+  const off = (amount, reward, code = null) => (reward ? Math.min(reward.discountBaht, round2(amount)) : code ? couponOff(code, amount) : 0);
+  const clash = Boolean(points.reward && coupon);
+  const due = round2(round2(f.amount) - off(f.amount, points.reward, coupon));
 
   function changeAmount(value) {
     setF({ ...f, amount: value });
-    if (lines.length === 1) setLines([{ ...lines[0], amount: String(round2(round2(value) - off(value, points.reward))) }]);
+    if (lines.length === 1) setLines([{ ...lines[0], amount: String(round2(round2(value) - off(value, points.reward, coupon))) }]);
   }
 
   function changePoints(next) {
     setPoints(next);
-    if (lines.length === 1) setLines([{ ...lines[0], amount: String(round2(round2(f.amount) - off(f.amount, next.reward))) }]);
+    if (lines.length === 1) setLines([{ ...lines[0], amount: String(round2(round2(f.amount) - off(f.amount, next.reward, coupon))) }]);
+  }
+
+  function changeCoupon(next) {
+    setCoupon(next);
+    if (lines.length === 1) setLines([{ ...lines[0], amount: String(round2(round2(f.amount) - off(f.amount, points.reward, next))) }]);
   }
 
   async function submit(event) {
     event.preventDefault();
     const ok = await save.run(
-      () => api("POST", shopPath(slug, "/bills"), { ...f, amount: round2(f.amount), memberCode: points.memberCode || null, rewardId: points.reward?.id ?? null, payments: toPayments(lines) }),
+      () => api("POST", shopPath(slug, "/bills"), { ...f, amount: round2(f.amount), memberCode: points.memberCode || null, rewardId: points.reward?.id ?? null, couponCode: coupon?.code ?? null, payments: toPayments(lines) }),
       points.memberCode ? "บันทึกการขายแล้ว · ลูกค้าได้คะแนน" : "บันทึกการขายแล้ว"
     );
     if (ok) onSaved();
@@ -1902,11 +2092,15 @@ function SaleForm({ slug, memberCode = null, onClose, onSaved }) {
         <label className="ad-field">โน้ต (ไม่บังคับ)<input value={f.note} maxLength={300} onChange={(e) => setF({ ...f, note: e.target.value })} /></label>
       </div>
       <MemberBox slug={slug} initialCode={memberCode} onChange={changePoints} />
+      <CouponBox slug={slug} coupon={coupon} onChange={changeCoupon} />
+      {clash && <p className="ad-error">เลือกโค้ดส่วนลดหรือรางวัลจากคะแนนอย่างใดอย่างหนึ่ง</p>}
+      {coupon && round2(f.amount) < coupon.minSpend && <p className="ad-error">ยอดยังไม่ถึงขั้นต่ำของโค้ด {coupon.code} ({money(coupon.minSpend)})</p>}
       {points.reward && <p className="ad-muted">ส่วนลดจากคะแนน −{money(off(f.amount, points.reward))}</p>}
+      {!points.reward && coupon && <p className="ad-muted">ส่วนลดจากโค้ด {coupon.code} −{money(off(f.amount, null, coupon))}</p>}
       <PaymentLines lines={lines} setLines={setLines} due={due} />
       <Status save={save} />
       <div className="ad-row">
-        <button className="ad-primary" disabled={save.busy}>บันทึกการขาย {money(due)}</button>
+        <button className="ad-primary" disabled={save.busy || clash}>บันทึกการขาย {money(due)}</button>
         <button type="button" className="ad-secondary" onClick={onClose}>ยกเลิก</button>
       </div>
     </form>

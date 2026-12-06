@@ -182,6 +182,8 @@ export default function BookingV2Client({ shop, liffId, initialView = null }) {
   const [customer, setCustomer] = useState({ name: "", phone: "" });
   const [points, setPoints] = useState(null); // the LINE member's points and rewards (migration …003200)
   const [rewardId, setRewardId] = useState(null);
+  // a coupon code the customer typed (migration …005000): { code, title, discount, forAmount }
+  const [coupon, setCoupon] = useState(null);
   // the shop lets the customer transfer the whole price instead of the deposit (migration …003800)
   const [payFull, setPayFull] = useState(false);
   const [booking, setBooking] = useState(null);
@@ -364,9 +366,13 @@ export default function BookingV2Client({ shop, liffId, initialView = null }) {
   // a free service is worth the service's own price (not its extras), up to the reward's cap
   const offeringPrice = offeringEstimate(offerings.get(selected.offeringId), selected)?.amount ?? null;
   const rewardOff = (r) => (r.kind === "free_offering" ? Math.min(offeringPrice ?? 0, r.discountBaht ?? Infinity) : r.discountBaht);
+  // a coupon counts only for the price it was checked against (the price changed: type it again)
+  const activeCoupon = coupon && estimate?.amount != null && coupon.forAmount === estimate.amount ? coupon : null;
   const shownPrice = chosenReward && estimate?.amount != null
     ? { ...estimate, label: "ราคาหลังใช้คะแนน", value: money(Math.max(estimate.amount - rewardOff(chosenReward), 0)), short: estimate.short ? money(Math.max(estimate.amount - rewardOff(chosenReward), 0)) : null }
-    : estimate;
+    : activeCoupon
+      ? { ...estimate, label: "ราคาหลังใช้โค้ด", value: money(Math.max(estimate.amount - activeCoupon.discount, 0)), short: estimate.short ? money(Math.max(estimate.amount - activeCoupon.discount, 0)) : null }
+      : estimate;
 
   const depositAmount = useMemo(() => {
     if (!shop.deposit || shop.deposit.mode === "none") return null;
@@ -462,7 +468,7 @@ export default function BookingV2Client({ shop, liffId, initialView = null }) {
     setBusy(true);
     setError(null);
     try {
-      const result = await post(`${api}/bookings`, { selected, customer, lineIdToken: liff.idToken || undefined, rewardId: rewardId || undefined, payFull: canPayFull && payFull ? true : undefined });
+      const result = await post(`${api}/bookings`, { selected, customer, lineIdToken: liff.idToken || undefined, rewardId: rewardId || undefined, couponCode: activeCoupon?.code, payFull: canPayFull && payFull ? true : undefined });
       setBooking(result);
     } catch (e) {
       if (e.status === 409 && e.reason === "ADDON_UNAVAILABLE") {
@@ -846,8 +852,11 @@ export default function BookingV2Client({ shop, liffId, initialView = null }) {
               {shop.deposit && !canPayFull && <DepositNote deposit={shop.deposit} estimate={estimate} />}
             </form>
 
-            {points && !points.none && points.rewards.length > 0 && (
+            {points && !points.none && points.rewards.length > 0 && !activeCoupon && (
               <PointsChoice points={points} chosen={rewardId} onChoose={setRewardId} busy={busy} valueOf={rewardOff} />
+            )}
+            {!rewardId && estimate?.amount != null && (
+              <CouponChoice api={api} amount={estimate.amount} coupon={activeCoupon} stale={Boolean(coupon) && !activeCoupon} idToken={liff.idToken} phone={customer.phone} busy={busy} onApply={setCoupon} onClear={() => setCoupon(null)} />
             )}
 
             {canPayFull && (
@@ -1220,6 +1229,59 @@ function PointsChoice({ points, chosen, onChoose, busy, valueOf }) {
         ))}
       </div>
       <p className="bk-fine">คะแนนถูกกันไว้กับการจองนี้ทันที ส่วนลดหักตอนจ่ายที่ร้าน · ยกเลิกหรือไม่ได้มา คะแนนคืนให้อัตโนมัติ</p>
+    </section>
+  );
+}
+
+// "มีโค้ดส่วนลด?" (migration …005000): the code is checked against the price now and set aside with the booking
+function CouponChoice({ api, amount, coupon, stale, idToken, phone, busy, onApply, onClear }) {
+  const [open, setOpen] = useState(false);
+  const [code, setCode] = useState("");
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState("");
+
+  async function apply() {
+    if (!code.trim()) return;
+    setChecking(true);
+    setError("");
+    try {
+      const result = await post(`${api}/coupons/check`, { code, amount, lineIdToken: idToken || undefined, phone: phone || undefined });
+      onApply({ ...result, forAmount: amount });
+      setCode("");
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  if (coupon) {
+    return (
+      <section className="bk-card bk-coupon-choice" aria-label="โค้ดส่วนลด">
+        <div className="bk-row">
+          <div>
+            <strong>{coupon.title}</strong>
+            <p className="bk-fine">โค้ด {coupon.code} · ลด {money(coupon.discount)} · หักตอนจ่ายที่ร้าน</p>
+          </div>
+          <button type="button" className="bk-text-button" disabled={busy} onClick={onClear}>เอาออก</button>
+        </div>
+      </section>
+    );
+  }
+  if (!open && !stale) {
+    return <button type="button" className="bk-text-button bk-coupon-open" onClick={() => setOpen(true)}>🎟️ มีโค้ดส่วนลด?</button>;
+  }
+  return (
+    <section className="bk-card bk-coupon-choice" aria-label="โค้ดส่วนลด">
+      <label htmlFor="coupon-code"><strong>โค้ดส่วนลด</strong></label>
+      {stale && <p className="bk-notice">ราคาเปลี่ยนไป กรุณากรอกโค้ดอีกครั้ง</p>}
+      <div className="bk-promo-input-row">
+        <input id="coupon-code" className="bk-promo-input" autoComplete="off" autoCapitalize="characters" maxLength={20} placeholder="กรอกโค้ด" value={code}
+          onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); apply(); } }} />
+        <button type="button" className="bk-promo-btn" disabled={busy || checking || !code.trim()} onClick={apply}>{checking ? "กำลังตรวจ…" : "ใช้โค้ด"}</button>
+      </div>
+      {error && <p className="bk-error" role="alert">{error}</p>}
+      <p className="bk-fine">ใช้คู่กับรางวัลจากคะแนนไม่ได้ · ส่วนลดหักตอนจ่ายที่ร้าน</p>
     </section>
   );
 }
@@ -1656,6 +1718,12 @@ function BookingDone({ shop, booking, items, selected, resourceWord, customerNam
                 {assigned || "ร้านจัดให้"}
                 {assigned && items.some((item) => item.step === "resource") && <><br /><small className="bk-muted">ระบบเลือกให้</small></>}
               </dd>
+            </div>
+          )}
+          {booking.coupon && (
+            <div>
+              <dt>โค้ดส่วนลด</dt>
+              <dd>{booking.coupon.title} · {booking.coupon.code}<br /><small className="bk-muted">ลด {money(booking.coupon.discountBaht)} ตอนจ่ายที่ร้าน</small></dd>
             </div>
           )}
           {booking.points && (

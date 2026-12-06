@@ -29,9 +29,6 @@ export default async function BookingReviewPage({ params }) {
   const { slug, bookingId } = await params;
   const shop = await loadShop(slug);
   if (!shop) notFound();
-  // ยังไม่มี backend รีวิว (v3-A) — ปิดหน้าไว้ ไม่ให้ลูกค้ากรอกแล้วข้อมูลหาย
-  notFound();
-
   const liffId = await platformSettings.getSetting(v2db.getBookingPool(), "line.liff_id");
   return <ReviewClient shop={shop} bookingId={bookingId} liffId={liffId || null} />;
 }

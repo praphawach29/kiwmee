@@ -131,6 +131,7 @@ export default function ReviewClient({ shop, bookingId, liffId }) {
           <Stars value={rating} onChange={locked ? undefined : setRating} />
           <span style={{ color: "var(--muted)", fontSize: ".9rem", minHeight: 20 }}>{rating ? RATING_TEXT[rating] : "แตะดาวเพื่อให้คะแนน"}</span>
         </div>
+        {info.review?.reply && (<div style={card}><strong>คำตอบจากร้าน</strong><span style={{ whiteSpace: "pre-wrap" }}>{info.review.reply}</span></div>)}
         <div style={card}>
           <strong>ประทับใจเรื่องอะไร <small style={{ color: "var(--muted)", fontWeight: 400 }}>(เลือกได้ไม่เกิน 5)</small></strong>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>

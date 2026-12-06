@@ -33,6 +33,7 @@ export default function ReviewsListClient({ shop }) {
                 <Stars value={r.rating} size={18} />
                 {r.tags.length > 0 && <small style={{ color: "var(--muted)" }}>{r.tags.join(" · ")}</small>}
                 {r.comment && <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{r.comment}</p>}
+                {r.reply && <p style={{ margin: 0, padding: 10, borderRadius: 12, background: "var(--selected)", whiteSpace: "pre-wrap" }}><strong>ร้านตอบ:</strong> {r.reply}</p>}
               </article>
             ))}
           </>

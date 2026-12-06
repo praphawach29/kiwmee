@@ -75,7 +75,7 @@ export function MobileTabBar({ groups, active, onSelect, badges = {}, bookingHre
           <div className="merchant-sheet" role="dialog" aria-label="เมนูเพิ่มเติม">
             {rest.length > 0 && (
               <>
-                <p className="merchant-sheet-label">ตั้งค่าร้าน</p>
+                <p className="merchant-sheet-label">รีวิวและตั้งค่า</p>
                 {rest.map((item) => (
                   <button key={item.id} type="button" className="merchant-sheet-item" aria-current={active === item.id ? "page" : undefined} onClick={() => pick(item.id)}>
                     <span aria-hidden="true">{item.icon}</span>

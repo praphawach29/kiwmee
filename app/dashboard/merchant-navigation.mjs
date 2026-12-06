@@ -6,6 +6,8 @@ const DAILY = [
   { id: "bills", label: "บิลและรายรับ", icon: "▤" },
   { id: "members", label: "สมาชิกและคะแนน", icon: "★" },
 ];
+// reviews sit outside the daily tabs: the phone bar keeps five, the rest open from "เพิ่มเติม"
+const CUSTOMERS = [{ id: "reviews", label: "รีวิวลูกค้า", icon: "☆" }];
 const SETTINGS = [
   { id: "flow", label: "ขั้นตอนจอง", icon: "⇄" },
   { id: "offerings", label: "บริการและราคา", icon: "◈" },
@@ -40,6 +42,7 @@ export function shopNavigation(role) {
   return [
     { label: "ภาพรวม", items: [{ id: "shops", icon: "⌂", label: "ร้านทั้งหมด", href: "/dashboard" }] },
     ...(role === "owner" || role === "staff" ? [{ label: "จัดการประจำวัน", items: DAILY }] : []),
+    ...(role === "owner" || role === "staff" ? [{ label: "ลูกค้า", items: CUSTOMERS }] : []),
     ...(role === "owner" ? [{ label: "ตั้งค่าร้าน", collapsible: true, items: SETTINGS }] : []),
     ...(role === "owner" ? [{ label: "บัญชี", items: ACCOUNT }] : []),
   ];

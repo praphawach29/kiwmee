@@ -56,6 +56,7 @@ const view = (r, now, shop) => ({
   tags: r.tags,
   comment: r.comment,
   anonymous: r.anonymous,
+  reply: r.reply ?? null,
   createdAt: r.created_at,
   editableUntil: new Date(new Date(r.created_at).getTime() + EDIT_DAYS * DAY).toISOString(),
   editable: now.getTime() < new Date(r.created_at).getTime() + EDIT_DAYS * DAY
@@ -70,7 +71,7 @@ async function publicReviews(db, slug) {
     [shop.id]
   );
   const { rows } = await db.query(
-    `select r.rating, r.tags, r.comment, r.anonymous, r.created_at, c.name
+    `select r.rating, r.tags, r.comment, r.reply, r.anonymous, r.created_at, c.name
        from public.reviews r join public.customers c on c.id = r.customer_id
       where r.business_id = $1 and not r.hidden
       order by r.created_at desc limit ${LIST_LIMIT}`,
@@ -83,6 +84,7 @@ async function publicReviews(db, slug) {
       rating: r.rating,
       tags: r.tags,
       comment: r.comment,
+      reply: r.reply,
       // first word of the name only; "ลูกค้า" when they asked not to be named
       name: r.anonymous ? "ลูกค้า" : String(r.name).trim().split(/\s+/)[0],
       date: msToLocal(new Date(r.created_at).getTime(), shop.timezone).date

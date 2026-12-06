@@ -661,7 +661,7 @@ function BookingsTab({ slug, catalog, initialDay, focusId = null, startAdding = 
           <button type="button" className="ad-primary" onClick={() => setForm({})}>+ เพิ่มการจอง</button>
         </div>
         <div>
-          <h2>{longDate(day)}{day === today() ? " (วันนี้)" : ""}</h2>
+          <h2>{longDate(day)}{day === today() ? <span style={{ whiteSpace: "nowrap" }}> (วันนี้)</span> : ""}</h2>
           {list && (
             <p className="ad-muted">
               {active.length} การจอง
@@ -812,7 +812,11 @@ function BookingCalendar({ slug, day, onDay, refresh }) {
   const [counts, setCounts] = useState({});
   const [open, setOpenState] = useState(true);
   useEffect(() => {
-    try { if (window.localStorage.getItem("kiwmee.dash.calendar") === "closed") setOpenState(false); } catch { /* private mode */ }
+    try {
+      // on a phone the day's list comes first; the calendar opens from "ปฏิทิน" unless they chose otherwise
+      const saved = window.localStorage.getItem("kiwmee.dash.calendar");
+      if (saved === "closed" || (saved === null && window.matchMedia("(max-width: 759px)").matches)) setOpenState(false);
+    } catch { /* private mode */ }
   }, []);
   const setOpen = (on) => {
     setOpenState(on);
@@ -1731,6 +1735,11 @@ function CheckoutForm({ slug, booking, onClose, onSaved }) {
   const [note, setNote] = useState("");
   const [points, setPoints] = useState({ reward: null });
   const save = useSave();
+  // it opens under the day's list: bring it into view, or on a phone the tap seems to do nothing
+  const formRef = useRef(null);
+  useEffect(() => {
+    formRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  }, []);
   const discount = points.reward ? Math.min(points.reward.discountBaht, round2(subtotal)) : 0;
   const due = owing(subtotal, points.reward);
 
@@ -1755,7 +1764,7 @@ function CheckoutForm({ slug, booking, onClose, onSaved }) {
   }
 
   return (
-    <form className="ad-card" onSubmit={submit}>
+    <form ref={formRef} className="ad-card" onSubmit={submit}>
       <div className="ad-row ad-between">
         <h2>ปิดบิล · {booking.customer.name}</h2>
         <button type="button" className="ad-link" onClick={onClose}>ปิด</button>
@@ -1918,7 +1927,7 @@ function BillsTab({ slug, catalog, saleCode = null, onSaleDone = () => {} }) {
           </div>
           <button type="button" className="ad-primary" onClick={() => setForm({ sale: true })}>+ ขายหน้าร้าน</button>
         </div>
-        <h2>รายรับ {longDate(day)}{day === today() ? " (วันนี้)" : ""}</h2>
+        <h2>รายรับ {longDate(day)}{day === today() ? <span style={{ whiteSpace: "nowrap" }}> (วันนี้)</span> : ""}</h2>
         {sum && (
           <dl className="ad-totals">
             <div data-main="true"><dt>รับสุทธิ</dt><dd>{money(sum.net)}</dd></div>

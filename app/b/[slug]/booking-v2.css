@@ -1859,3 +1859,13 @@ a.bk-points-button { display: inline-flex; align-items: center; text-decoration:
 
 .bk-shop-rating { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; font-size: .9rem; font-weight: 700; color: var(--ink); text-decoration: none; }
 .bk-shop-rating:focus-visible { outline: 2px solid var(--grape); outline-offset: 2px; }
+
+/* v3-D: more services in one visit */
+.bk-more { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--bk-line, #e3e0f5); border-radius: 14px; background: #faf9ff; }
+.bk-more-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bk-more-head .bk-link { min-height: 44px; padding: 0 8px; background: none; border: 0; color: #6a4cff; font: inherit; font-weight: 600; cursor: pointer; }
+.bk-more-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.bk-more-list button { width: 100%; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border: 1px solid #d9d4f7; border-radius: 12px; background: #fff; font: inherit; text-align: left; cursor: pointer; }
+.bk-more-list button[aria-pressed="true"] { border-color: #6a4cff; background: #efebff; }
+.bk-more-list button:disabled { opacity: .55; cursor: not-allowed; }
+.bk-more-list small { color: #5b5878; font-size: 12px; }

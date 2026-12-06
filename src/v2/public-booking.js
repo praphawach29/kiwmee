@@ -18,7 +18,7 @@ const { promptPayQr } = require("./promptpay");
 const { directionsLink } = require("./directions");
 const { COUPON_TEXT, CODE, cleanCode } = require("./coupons");
 
-const ASKABLE = ["offering", "resource", "date", "time", "duration", "party", "addons"];
+const ASKABLE = ["offering", "resource", "date", "time", "duration", "party", "addons", "more"];
 const SELECTED_KEYS = ["offeringId", "resourceId", "date", "time", "durationMinutes", "partySize"];
 
 // the shop and its catalog in one round trip to the database (each booking step needs both)
@@ -57,6 +57,13 @@ function cleanSelected(input) {
       if (!/^[0-9a-f-]{36}$/i.test(id) || !Number.isInteger(quantity) || quantity < 0 || quantity > 1000) throw badRequest("addons must map ids to whole numbers");
       if (quantity > 0) out.addons[id] = quantity;
     }
+  }
+  // more services in the same visit: a short list of offering ids (the shop must have switched it on)
+  const more = input?.more;
+  if (more !== undefined && more !== null) {
+    if (!Array.isArray(more) || more.length > 3) throw badRequest("more must be a short list");
+    for (const id of more) if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) throw badRequest("more must list offering ids");
+    if (more.length > 0) out.more = [...new Set(more)];
   }
   return out;
 }
@@ -136,6 +143,8 @@ async function shopInfo(db, slug, { now = Date.now() } = {}) {
     name: shop.name,
     kind: shop.kind,
     timezone: shop.timezone,
+    // the customer may add more services to the same visit (migration …005200)
+    multiService: catalog.settings?.multi_service === true,
     rating: rated?.n > 0 ? { average: rated.avg, count: rated.n } : null,
     // false: the plan has no online booking, or this month's online bookings are used up (…004100)
     onlineOpen: gallery.online_open !== false,
@@ -305,7 +314,7 @@ async function book(
       // one statement: the booking, the points or coupon set aside, then (paying in full) the due raised to the price
       `select x.booking, p.points, cp.coupon,
               case when $13 then public.booking_pay_full((x.booking->>'id')::uuid, coalesce((p.points->>'discount')::numeric, (cp.coupon->>'discount')::numeric, 0)) end as full_due
-         from (select public.booking_attach_manage_token(public.create_booking($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, null, $11::jsonb), $10) as booking) x
+         from (select public.booking_attach_manage_token(public.create_booking($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, null, $11::jsonb, $15::jsonb), $10) as booking) x
          cross join lateral (select case when $12::uuid is null then null else public.loyalty_hold_for_booking((x.booking->>'id')::uuid, $12::uuid) end as points offset 0) p
          cross join lateral (select case when $14::text is null then null else public.coupon_hold_for_booking((x.booking->>'id')::uuid, $14::text) end as coupon offset 0) cp`,
       [
@@ -322,7 +331,8 @@ async function book(
         JSON.stringify(selected.addons ?? {}),
         rewardId,
         payFull,
-        couponCode
+        couponCode,
+        JSON.stringify(selected.more ?? [])
       ]
     );
     const b = rows[0].booking;
@@ -345,6 +355,8 @@ async function book(
       price: b.price,
       manageToken: link.token,
       addons: (b.addons ?? []).map((a) => ({ id: a.addon_id, name: a.name, quantity: a.quantity, total: Number(a.total) })),
+      // the other services of the visit, after the main one
+      services: (b.services ?? []).map((s) => ({ id: s.offering_id, name: s.name, minutes: s.minutes, total: Number(s.total) })),
       resources: ids.map((id) => ({ id, name: names.find((n) => n.id === id)?.name ?? null, kind: catalog.resources.find((r) => r.id === id)?.kind ?? null })),
       // points set aside for a reward: taken off at the desk when the bill is paid
       points: rows[0].points ? { rewardId: rows[0].points.reward_id, name: rows[0].points.name, points: rows[0].points.points, discountBaht: Number(rows[0].points.discount) } : null,
@@ -374,7 +386,7 @@ async function book(
         kind: result.status === "held" ? "held" : "booked",
         shop: { name: shop.name, timezone: shop.timezone },
         booking: {
-          offering: catalog.offerings.find((o) => o.id === selected.offeringId)?.name ?? "นัดหมาย",
+          offering: [catalog.offerings.find((o) => o.id === selected.offeringId)?.name ?? "นัดหมาย", ...result.services.map((s) => s.name)].join(" + "),
           startAt: result.startAt,
           endAt: result.endAt,
           resources: result.resources.map((r) => r.name).filter(Boolean),

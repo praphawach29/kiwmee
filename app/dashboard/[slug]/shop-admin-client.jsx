@@ -715,7 +715,7 @@ function BookingsTab({ slug, catalog, initialDay, focusId = null, startAdding = 
                     {paid && <span className="ad-status" data-tone="ok">ชำระแล้ว {money(b.bill.paid)}</span>}
                   </div>
                   <div className="ad-muted">
-                    {b.offering.name}
+                    {[b.offering.name, ...(b.services ?? []).map((s) => s.name)].join(" + ")}
                     {b.resources.length ? ` · ${b.resources.map((r) => r.name).join(", ")}` : ""}
                     {b.partySize > 1 ? ` · ${b.partySize} คน` : ""}
                     {b.price ? ` · ${money(b.price)}` : ""}
@@ -3802,6 +3802,7 @@ function HoursTab({ slug, catalog, onSaved }) {
             <div className="ad-grid">
               <label className="ad-check"><input type="checkbox" checked={form.settings.customerCanReschedule} onChange={(e) => setSetting("customerCanReschedule", e.target.checked)} />ให้ลูกค้าเลื่อนนัดเอง</label>
               <label className="ad-check"><input type="checkbox" checked={form.settings.customerCanCancel} onChange={(e) => setSetting("customerCanCancel", e.target.checked)} />ให้ลูกค้ายกเลิกเอง</label>
+              <label className="ad-check"><input type="checkbox" checked={form.settings.multiService === true} onChange={(e) => setSetting("multiService", e.target.checked)} />ให้ลูกค้าจองหลายบริการในคราวเดียว (ช่างคนเดียวทำต่อกัน · เฉพาะบริการที่ช่างคนนั้นทำได้ทั้งหมด)</label>
               <label className="ad-field">
                 ทำได้ถึงก่อนนัด (ชั่วโมง)
                 <input type="number" min={0} max={720} required value={form.settings.customerChangeCutoffHours} onChange={(e) => setSetting("customerChangeCutoffHours", e.target.value)} />

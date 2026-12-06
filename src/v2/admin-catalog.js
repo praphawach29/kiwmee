@@ -191,7 +191,7 @@ async function getCatalog(client, shop) {
     "select name, kind, media, amenities, about, address, map_url, brand_id, public.is_brand_owner(brand_id) as brand_owner from public.businesses where id = $1",
     `select min_lead_minutes, slot_interval_minutes, max_advance_days, hold_minutes,
             customer_can_cancel, customer_can_reschedule, customer_change_cutoff_hours,
-            deposit_mode, deposit_value::float8 as deposit_value, payment_info, line_reminders, document_retention_days, slip_auto_confirm, deposit_allow_full
+            deposit_mode, deposit_value::float8 as deposit_value, payment_info, line_reminders, document_retention_days, slip_auto_confirm, deposit_allow_full, multi_service
        from public.business_booking_settings where business_id = $1`,
     "select day_of_week, is_open, open_time, close_time from public.business_hours where business_id = $1",
     `select id, date::text as date, is_full_day, start_time, end_time, reason from public.business_closures
@@ -232,7 +232,8 @@ async function getCatalog(client, shop) {
     payment_info: {},
     line_reminders: true,
     slip_auto_confirm: false,
-    deposit_allow_full: true
+    deposit_allow_full: true,
+    multi_service: false
   };
   // the brand's plan and what it uses of it, so the screens can say what is locked (…004100)
   const { rows: [use] } = await client.query(
@@ -278,7 +279,9 @@ async function getCatalog(client, shop) {
       // a slip that passes every automatic check confirms the deposit by itself (migration …003300)
       slipAutoConfirm: s.slip_auto_confirm === true,
       // the customer may transfer the whole price instead of the deposit (migration …003800)
-      depositAllowFull: s.deposit_allow_full !== false
+      depositAllowFull: s.deposit_allow_full !== false,
+      // several services in one booking, done one after another (migration …005200)
+      multiService: s.multi_service === true
     },
     hours: [0, 1, 2, 3, 4, 5, 6].map((d) => {
       const h = dayHours(d);
@@ -482,13 +485,14 @@ async function saveShop(client, shop, input = {}) {
       s.lineReminders !== false,
       int(s.documentRetentionDays ?? 30, "เก็บเอกสารเช่ากี่วันหลังคืน", { min: 1, max: 365 }),
       s.slipAutoConfirm === true,
-      s.depositAllowFull !== false
+      s.depositAllowFull !== false,
+      s.multiService === true
     ];
     await client.query(
       `insert into public.business_booking_settings (business_id, min_lead_minutes, slot_interval_minutes, max_advance_days, hold_minutes,
                                                      customer_can_cancel, customer_can_reschedule, customer_change_cutoff_hours,
-                                                     deposit_mode, deposit_value, payment_info, line_reminders, document_retention_days, slip_auto_confirm, deposit_allow_full)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15)
+                                                     deposit_mode, deposit_value, payment_info, line_reminders, document_retention_days, slip_auto_confirm, deposit_allow_full, multi_service)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16)
        on conflict (business_id) do update set min_lead_minutes = excluded.min_lead_minutes,
          slot_interval_minutes = excluded.slot_interval_minutes, max_advance_days = excluded.max_advance_days,
          hold_minutes = excluded.hold_minutes, customer_can_cancel = excluded.customer_can_cancel,
@@ -496,7 +500,8 @@ async function saveShop(client, shop, input = {}) {
          customer_change_cutoff_hours = excluded.customer_change_cutoff_hours,
          deposit_mode = excluded.deposit_mode, deposit_value = excluded.deposit_value, payment_info = excluded.payment_info,
          line_reminders = excluded.line_reminders, document_retention_days = excluded.document_retention_days,
-         slip_auto_confirm = excluded.slip_auto_confirm, deposit_allow_full = excluded.deposit_allow_full`,
+         slip_auto_confirm = excluded.slip_auto_confirm, deposit_allow_full = excluded.deposit_allow_full,
+         multi_service = excluded.multi_service`,
       [shop.id, ...values]
     );
   }

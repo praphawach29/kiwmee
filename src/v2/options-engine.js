@@ -47,7 +47,7 @@ const REASON_PRIORITY = [
   REASONS.OUTSIDE_BOOKING_WINDOW
 ];
 
-const ASKS = ["offering", "resource", "date", "time", "duration", "party", "addons"];
+const ASKS = ["offering", "resource", "date", "time", "duration", "party", "addons", "more"];
 // Order of the steps after the starting one (design §5)
 const STEP_ORDER = ["offering", "resource", "date", "time", "duration", "party"];
 const RENTAL_ORDER = ["offering", "date", "duration", "time", "resource", "party"];
@@ -58,7 +58,8 @@ const SELECTED_KEY = {
   time: "time",
   duration: "durationMinutes",
   party: "partySize",
-  addons: "addons"
+  addons: "addons",
+  more: "more"
 };
 
 // ---------- time in the shop's timezone ----------
@@ -244,6 +245,35 @@ function canDo(ctx, resourceId, offeringId) {
 const DAY_MINUTES = 1440;
 const byDays = (offering) => offering.duration_mode === "days";
 
+// ---------- more services in one booking (v3-D) ----------
+// The main service plus up to MAX_MORE others, done by the same stylist one after another. The shop
+// switches it on (settings.multi_service); the others are fixed-length, not by the day, and use no
+// kind of resource the main service does not.
+const MAX_MORE = 3;
+
+// The extra offerings as rows, or null when this combination is not allowed
+function moreOfferings(ctx, offering, ids, party = 1) {
+  if (!ids || ids.length === 0) return [];
+  if (!ctx.settings.multi_service || byDays(offering) || ids.length > MAX_MORE || new Set(ids).size !== ids.length) return null;
+  const mine = new Set(requirementsOf(ctx, offering.id).map((r) => r.kind));
+  const out = [];
+  for (const id of ids) {
+    const extra = ctx.offeringById.get(id);
+    if (!extra || extra.id === offering.id || extra.duration_mode !== "fixed" || party > extra.max_party_size) return null;
+    if (!requirementsOf(ctx, id).every((r) => mine.has(r.kind))) return null;
+    out.push(extra);
+  }
+  return out;
+}
+
+// Can this resource do every extra service? (an extra that uses another kind of resource does not matter)
+function doesAll(ctx, resource, extras) {
+  return extras.every((e) => {
+    const same = resourcesFor(ctx, e.id, resource.kind);
+    return same.length === 0 || same.some((r) => r.id === resource.id);
+  });
+}
+
 function durationsOf(offering) {
   // rented by the day: 24-hour periods, back at the same time of day
   if (byDays(offering)) {
@@ -401,15 +431,18 @@ function takeAddonResources(ctx, picks, date, start, end, endWithBuffer, skip, s
 
 // Every start time on `date` where the offering can be booked, each with the resources it would take.
 // Returns { starts, reason } — reason explains an empty list.
-function evaluateDay(ctx, { offering, date, durationMinutes, partySize, resourceId, time, firstOnly, addons }) {
+function evaluateDay(ctx, { offering, date, durationMinutes, partySize, resourceId, time, firstOnly, addons, more }) {
   if (date < ctx.today || date > ctx.lastDay) return { starts: [], reason: REASONS.OUTSIDE_BOOKING_WINDOW };
   const shop = shopDay(ctx, date);
   if (shop.closed) return { starts: [], reason: REASONS.BUSINESS_CLOSED };
 
+  const extras = moreOfferings(ctx, offering, more, partySize ?? 1);
+  if (extras === null) return { starts: [], reason: REASONS.NOT_OFFERED };
   const pinned = resourceId ? ctx.resourceById.get(resourceId) : null;
   const reqs = requirementsOf(ctx, offering.id).map((req) => {
     let pool = resourcesFor(ctx, offering.id, req.kind);
     if (pinned && pinned.kind === req.kind) pool = pool.filter((r) => r.id === pinned.id);
+    if (extras.length) pool = pool.filter((r) => doesAll(ctx, r, extras));
     return { req, pool, units: req.units_per_booking === "party_size" ? partySize : 1 };
   });
   if (reqs.length === 0 || reqs.some((r) => r.pool.length === 0)) return { starts: [], reason: REASONS.NOT_OFFERED };
@@ -421,8 +454,10 @@ function evaluateDay(ctx, { offering, date, durationMinutes, partySize, resource
   const step = ctx.settings.slot_interval_minutes * MINUTE;
   const picks = picksFor(ctx, offering.id, addons);
   const extra = picks.reduce((sum, p) => sum + (p.addon.adds_minutes || 0) * p.quantity, 0);
-  const length = (durationMinutes + extra) * MINUTE;
-  const buffer = (offering.buffer_after_minutes || 0) * MINUTE;
+  const moreMinutes = extras.reduce((sum, e) => sum + e.duration_minutes, 0);
+  const length = (durationMinutes + moreMinutes + extra) * MINUTE;
+  // the buffer after the last service of the visit
+  const buffer = ((extras.length ? extras[extras.length - 1] : offering).buffer_after_minutes || 0) * MINUTE;
   const only = time ? localToMs(date, time, ctx.timezone) : null;
   const starts = [];
   let candidates = 0;
@@ -564,7 +599,8 @@ function search(ctx, sel, { firstOnly, visit }) {
           resourceId: sel.resourceId,
           time: sel.time,
           firstOnly,
-          addons: sel.addons
+          addons: sel.addons,
+          more: sel.more
         });
         if (reason) reasons.add(reason);
         for (const s of starts) if (visit({ offering, date, durationMinutes, ...s })) return null;
@@ -593,6 +629,14 @@ function normalizeSelected(ctx, selected = {}) {
   if (sel.partySize !== undefined && sel.partySize !== null) {
     sel.partySize = Number(sel.partySize);
     if (!Number.isInteger(sel.partySize) || sel.partySize < 1) throw badRequest("partySize must be a positive integer");
+  }
+  if (sel.more !== undefined && sel.more !== null) {
+    if (!Array.isArray(sel.more) || sel.more.length > MAX_MORE) throw badRequest("more must be a short list of offerings");
+    for (const id of sel.more) if (typeof id !== "string" || !ctx.offeringById.has(id)) throw badRequest("unknown offering");
+    sel.more = [...new Set(sel.more)];
+    if (sel.more.length === 0) delete sel.more;
+  } else {
+    delete sel.more;
   }
   if (sel.addons !== undefined && sel.addons !== null) {
     if (typeof sel.addons !== "object" || Array.isArray(sel.addons)) throw badRequest("addons must be an object");
@@ -636,6 +680,7 @@ function getOptions(catalog, { ask, selected, now, excludeBookingId } = {}) {
   if (!ASKS.includes(ask)) throw badRequest(`ask must be one of ${ASKS.join(", ")}`);
   const ctx = createContext(catalog, { now, excludeBookingId });
   const sel = normalizeSelected(ctx, selected);
+  const moreNow = sel.more ?? [];
   delete sel[SELECTED_KEY[ask]];
 
   let options;
@@ -685,6 +730,15 @@ function getOptions(catalog, { ask, selected, now, excludeBookingId } = {}) {
       value: n,
       ...exists(ctx, { ...sel, partySize: n })
     }));
+  } else if (ask === "more") {
+    // the other services that can join the chosen one: each on top of what is already added
+    const offering = requireOffering(ctx, sel, ask);
+    options = ctx.offerings
+      .filter((o) => o.id !== offering.id)
+      .map((o) => {
+        const next = moreNow.includes(o.id) ? moreNow : [...moreNow, o.id];
+        return { value: o.id, label: o.name, category: o.category ?? null, minutes: o.duration_minutes ?? null, chosen: moreNow.includes(o.id), ...exists(ctx, { ...sel, more: next }) };
+      });
   } else {
     return addonOptions(ctx, sel);
   }
@@ -788,6 +842,18 @@ function reconcile(catalog, { selected, changed, now }) {
   const ctx = createContext(catalog, { now });
   const sel = normalizeSelected(ctx, selected);
   const cleared = [];
+  // the extra services belong to the main one: those that cannot join it are dropped, the rest ride
+  // along in every check below (their minutes change what fits)
+  let more = [];
+  if (sel.more) {
+    const main = sel.offeringId ? ctx.offeringById.get(sel.offeringId) : null;
+    for (const id of sel.more) {
+      if (main && moreOfferings(ctx, main, [id]) !== null) more.push(id);
+      else cleared.push({ step: "more", value: id, reason: REASONS.NOT_OFFERED });
+    }
+    delete sel.more;
+  }
+  const withMore = (k) => (more.length ? { ...k, more } : k);
   if (["offering", "resource", "date"].includes(changed) && sel.time) {
     cleared.push({ step: "time", value: sel.time, reason: null });
     delete sel.time;
@@ -796,7 +862,7 @@ function reconcile(catalog, { selected, changed, now }) {
   // so a stylist who is off that day is dropped rather than the offering they were booked for.
   const kept = {};
   // (add-ons are checked last, so a new add-on that does not fit is dropped rather than the time)
-  if (changed && SELECTED_KEY[changed] && changed !== "addons") kept[SELECTED_KEY[changed]] = sel[SELECTED_KEY[changed]];
+  if (changed && SELECTED_KEY[changed] && changed !== "addons" && changed !== "more") kept[SELECTED_KEY[changed]] = sel[SELECTED_KEY[changed]];
   for (const step of STEP_ORDER) {
     const key = SELECTED_KEY[step];
     if (step === changed || sel[key] === undefined) continue;
@@ -804,7 +870,7 @@ function reconcile(catalog, { selected, changed, now }) {
       kept[key] = null;
       continue;
     }
-    const { options, reason } = getOptions(catalog, { ask: step, selected: kept, now });
+    const { options, reason } = getOptions(catalog, { ask: step, selected: withMore(kept), now });
     const match = options.find((o) => o.value === sel[key]);
     if (match && match.available) {
       kept[key] = sel[key];
@@ -837,13 +903,14 @@ function reconcile(catalog, { selected, changed, now }) {
           cleared.push({ step: "addons", value: id, reason: REASONS.ADDON_GROUP_RULE });
           continue;
         }
-        const check = exists(ctx2, { ...kept, addons: { ...keptAddons, [id]: quantity } });
+        const check = exists(ctx2, { ...withMore(kept), addons: { ...keptAddons, [id]: quantity } });
         if (check.available) keptAddons[id] = quantity;
         else cleared.push({ step: "addons", value: id, reason: hit.addon.uses_kind ? REASONS.RESOURCE_BUSY : REASONS.NOT_ENOUGH_TIME });
       }
       kept.addons = keptAddons;
     }
   }
+  if (more.length) kept.more = more;
   return { selected: kept, cleared };
 }
 

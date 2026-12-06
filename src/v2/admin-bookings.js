@@ -172,6 +172,8 @@ async function queryBookings(client, shop, where, params) {
                        where br.booking_id = b.id and br.addon_id is null), '[]'::json) as resources,
             coalesce((select json_agg(json_build_object('name', ba.name, 'quantity', ba.quantity, 'total', ba.total) order by ba.name)
                         from public.booking_addons ba where ba.booking_id = b.id), '[]'::json) as addons,
+            coalesce((select json_agg(json_build_object('name', bs.name, 'minutes', bs.minutes, 'total', bs.total) order by bs.position)
+                        from public.booking_services bs where bs.booking_id = b.id), '[]'::json) as services,
             o.required_documents,
             (select count(*)::int from public.booking_documents d where d.booking_id = b.id) as documents,
             (select json_build_object('name', r.name, 'points', -sum(l.points)::int)
@@ -214,6 +216,7 @@ async function queryBookings(client, shop, where, params) {
       note: b.customer_note ?? null,
       resources: b.resources,
       addons: b.addons.map((a) => ({ name: a.name, quantity: a.quantity, total: Number(a.total) })),
+      services: b.services.map((s) => ({ name: s.name, minutes: s.minutes, total: Number(s.total) })),
       // the customer already has a link (from booking online, or one the shop sent)
       hasLink: b.has_link,
       depositDue: b.deposit_due,

@@ -120,6 +120,17 @@ function priceEstimate(offering, selected, addons = new Map()) {
   return base.short ? { label: base.label, value: money(total), short: money(total), amount: total } : { label: base.label, value: `เริ่ม ${money(total)}`, short: null, amount: total };
 }
 
+// The other services of the visit added to the first one's price (each at its own listed price)
+function withMore(base, extras) {
+  if (!base || extras.length === 0) return base;
+  const prices = extras.map((o) => offeringEstimate(o, { partySize: 1 }));
+  const sum = prices.reduce((s, p) => s + (p?.amount ?? 0), 0);
+  if (base.amount === null || base.amount === undefined || prices.some((p) => !p || p.amount === null)) return { label: base.label, value: `${base.value} + บริการเพิ่ม`, short: null };
+  const total = base.amount + sum;
+  const exact = base.short && prices.every((p) => p.short);
+  return exact ? { label: "ราคารวม", value: money(total), short: money(total), amount: total } : { label: "ราคารวม", value: `เริ่ม ${money(total)}`, short: null, amount: total };
+}
+
 function offeringEstimate(offering, selected) {
   const price = offering?.price;
   if (!price) return null;
@@ -218,6 +229,7 @@ export default function BookingV2Client({ shop, liffId, initialView = null }) {
   const valueLabel = useCallback(
     (step, value) => {
       if (step === "offering") return offerings.get(value)?.name ?? "บริการ";
+      if (step === "more") return offerings.get(value)?.name ?? "บริการเพิ่ม";
       if (step === "resource") return value === null ? `${resourceWord}คนไหนก็ได้` : resources.get(value)?.name ?? resourceWord;
       if (step === "date") return formatDate(value, { long: true });
       if (step === "time") return `${value} น.`;
@@ -293,8 +305,9 @@ export default function BookingV2Client({ shop, liffId, initialView = null }) {
     resourceId: selected.resourceId,
     durationMinutes: selected.durationMinutes,
     partySize: selected.partySize,
-    addons: selected.addons
-  }), [selected.offeringId, selected.resourceId, selected.durationMinutes, selected.partySize, selected.addons]);
+    addons: selected.addons,
+    more: selected.more
+  }), [selected.offeringId, selected.resourceId, selected.durationMinutes, selected.partySize, selected.addons, selected.more]);
   useEffect(() => {
     if (ask !== "time") return;
     let current = true;
@@ -314,7 +327,7 @@ export default function BookingV2Client({ shop, liffId, initialView = null }) {
   const venue = shop.resources.filter((r) => r.layout).length >= 2;
   const combined = Boolean(selected.offeringId) && !rental && !venue && ["resource", "date", "time"].includes(ask);
   const [staff, setStaff] = useState({ key: null, options: [] });
-  const staffKey = `${selected.offeringId}|${selected.durationMinutes ?? ""}|${selected.partySize ?? ""}`;
+  const staffKey = `${selected.offeringId}|${selected.durationMinutes ?? ""}|${selected.partySize ?? ""}|${(selected.more ?? []).join(",")}`;
   useEffect(() => {
     if (!combined) return;
     if (ask === "resource") {
@@ -323,11 +336,11 @@ export default function BookingV2Client({ shop, liffId, initialView = null }) {
     }
     if (staff.key === staffKey) return;
     let current = true;
-    post(`${api}/step`, { selected: { offeringId: selected.offeringId, durationMinutes: selected.durationMinutes, partySize: selected.partySize }, ask: "resource" })
+    post(`${api}/step`, { selected: { offeringId: selected.offeringId, durationMinutes: selected.durationMinutes, partySize: selected.partySize, more: selected.more }, ask: "resource" })
       .then((data) => { if (current) setStaff({ key: staffKey, options: data.options ?? [] }); })
       .catch(() => { if (current) setStaff({ key: staffKey, options: [] }); });
     return () => { current = false; };
-  }, [combined, ask, view, staffKey, staff.key, api, selected.offeringId, selected.durationMinutes, selected.partySize]);
+  }, [combined, ask, view, staffKey, staff.key, api, selected.offeringId, selected.durationMinutes, selected.partySize, selected.more]);
   const staffOptions = staff.key === staffKey && staff.options.some((o) => o.value !== null) ? staff.options : [];
   // The defaults the design shows: anyone (when the shop allows it), then the first day with room
   const autoKey = useRef(null);
@@ -352,7 +365,9 @@ export default function BookingV2Client({ shop, liffId, initialView = null }) {
   const summaryItems = SUMMARY_ORDER.filter((s) => selected[KEY[s]] !== undefined).map((s) => ({
     step: s,
     label: s === "resource" ? resourceWord : (rental && RENTAL_LABEL[s]) || SUMMARY_LABEL[s] || s,
-    value: s === "date"
+    value: s === "offering"
+      ? [valueLabel("offering", selected.offeringId), ...(selected.more ?? []).map((id) => valueLabel("offering", id))].join(" + ")
+      : s === "date"
       ? mediumDate(selected.date)
       : rental && s === "duration" && selected.date
         ? `${formatDuration(selected.durationMinutes)} · คืน ${returnDay(selected.date, selected.durationMinutes)}${selected.time ? ` ${selected.time} น.` : ""}`
@@ -360,7 +375,7 @@ export default function BookingV2Client({ shop, liffId, initialView = null }) {
     // the day on its own line, the date below it
     display: s === "date" ? <>{dayName(selected.date)}<br />{dateOnly(selected.date)}</> : null
   }));
-  const estimate = priceEstimate(offerings.get(selected.offeringId), selected, addonInfo);
+  const estimate = withMore(priceEstimate(offerings.get(selected.offeringId), selected, addonInfo), (selected.more ?? []).map((id) => offerings.get(id)).filter(Boolean));
   // a reward chosen with points: the price the customer will pay at the desk
   const chosenReward = points?.rewards.find((r) => r.id === rewardId) ?? null;
   // a free service is worth the service's own price (not its extras), up to the reward's cap
@@ -682,6 +697,9 @@ export default function BookingV2Client({ shop, liffId, initialView = null }) {
                 ))}
               </div>
             )}
+            {combined && shop.multiService && (
+              <MoreServices api={api} selected={selected} offerings={offerings} busy={busy} onChange={(more) => run({ selected: { ...selected, more }, changed: "more" })} />
+            )}
             {combined && staffOptions.length > 0 && (
               <StaffRow
                 options={ask === "resource" ? view.options : staffOptions}
@@ -900,6 +918,51 @@ export default function BookingV2Client({ shop, liffId, initialView = null }) {
         />
       )}
     </CustomerFrame>
+  );
+}
+
+// "เพิ่มบริการอีก": more services in the same visit (the shop switched it on). The server says which
+// ones fit with the chosen service and stylist; each tap changes the list and the times that follow.
+function MoreServices({ api, selected, offerings, busy, onChange }) {
+  const [open, setOpen] = useState(false);
+  const [options, setOptions] = useState([]);
+  const more = selected.more ?? [];
+  const key = JSON.stringify([selected.offeringId, selected.resourceId, selected.date, more]);
+  useEffect(() => {
+    if (!open) return;
+    let current = true;
+    post(`${api}/step`, { selected, ask: "more" })
+      .then((data) => { if (current) setOptions(data.options ?? []); })
+      .catch(() => { if (current) setOptions([]); });
+    return () => { current = false; };
+  }, [open, key, api]);
+  const shown = options.filter((o) => o.chosen || o.available || (o.reason && o.reason !== "NOT_OFFERED"));
+  const toggle = (o) => onChange(o.chosen ? more.filter((id) => id !== o.value) : [...more, o.value]);
+  return (
+    <div className="bk-more">
+      <div className="bk-more-head">
+        <strong>ทำหลายอย่างในคราวเดียว</strong>
+        <button type="button" className="bk-link" aria-expanded={open} onClick={() => setOpen((v) => !v)} disabled={busy}>{open ? "ซ่อน" : more.length ? "แก้ไข" : "+ เพิ่มบริการอีก"}</button>
+      </div>
+      {more.length > 0 && (
+        <p className="bk-muted">
+          เพิ่ม: {more.map((id) => offerings.get(id)?.name).filter(Boolean).join(", ")} · ทำต่อกันกับช่างคนเดียว
+        </p>
+      )}
+      {open && (
+        <ul className="bk-more-list">
+          {shown.length === 0 && <li className="bk-muted">ไม่มีบริการอื่นที่ทำต่อกันได้</li>}
+          {shown.map((o) => (
+            <li key={o.value}>
+              <button type="button" aria-pressed={o.chosen} disabled={busy || (!o.chosen && !o.available)} onClick={() => toggle(o)}>
+                <span>{o.chosen ? "✓ " : ""}{o.label}</span>
+                <small>{o.minutes ? formatMinutes(o.minutes) : ""}{!o.available && !o.chosen ? " · ไม่ว่าง" : ""}</small>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 

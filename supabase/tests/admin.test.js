@@ -256,7 +256,8 @@ test("opening hours and booking rules are saved and checked", { skip }, async ()
       lineReminders: true,
       documentRetentionDays: 30,
       slipAutoConfirm: false,
-      depositAllowFull: true
+      depositAllowFull: true,
+      multiService: false
     });
 
     // what customers may change themselves from their booking link

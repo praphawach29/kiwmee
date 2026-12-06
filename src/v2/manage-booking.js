@@ -57,6 +57,8 @@ async function loadBooking(db, shop, token) {
                                                         'total', ba.total, 'adds_minutes', ad.adds_minutes) order by ba.name)
                         from public.booking_addons ba join public.addons ad on ad.id = ba.addon_id
                        where ba.booking_id = b.id), '[]'::json) as addons,
+            coalesce((select json_agg(json_build_object('id', bs.offering_id, 'name', bs.name, 'minutes', bs.minutes, 'total', bs.total) order by bs.position)
+                        from public.booking_services bs where bs.booking_id = b.id), '[]'::json) as services,
             coalesce(s.customer_can_cancel, true) as can_cancel, coalesce(s.customer_can_reschedule, true) as can_reschedule,
             coalesce(s.customer_change_cutoff_hours, 2) as cutoff_hours,
             b.deposit_due::float8 as deposit_due, coalesce(s.payment_info, '{}'::jsonb) as payment_info,
@@ -109,10 +111,11 @@ async function findManaged(db, slug, token, now = new Date()) {
       partySize: b.party_size,
       price: b.price,
       holdExpiresAt: b.hold_expires_at,
-      offering: { id: b.offering_id, name: b.offering_name },
+      offering: { id: b.offering_id, name: [b.offering_name, ...b.services.map((s) => s.name)].join(" + ") },
       customerName: b.customer_name,
       resources: b.resources.map((r) => ({ name: r.name, kind: r.kind })),
       addons: b.addons.map((a) => ({ name: a.name, quantity: a.quantity, total: Number(a.total) })),
+      services: b.services.map((s) => ({ name: s.name, minutes: s.minutes, total: Number(s.total) })),
       // a deposit to transfer (held), or a slip the shop has not looked at yet (pending)
       deposit: b.deposit_due !== null
         ? { due: b.deposit_due, slips: b.slips, ...(b.price > 0 && b.deposit_due >= b.price ? { payFull: true } : {}), paymentInfo: ["held", "pending"].includes(b.status) ? b.payment_info : null, ...(qr ? { qr } : {}) }
@@ -131,9 +134,11 @@ function selectedFrom(b) {
   const picked = b.resources.find((r) => r.picked);
   const selected = { offeringId: b.offering_id, partySize: b.party_size };
   if (picked) selected.resourceId = picked.id;
-  const extra = b.addons.reduce((sum, a) => sum + (a.adds_minutes || 0) * a.quantity, 0);
+  const extra = b.addons.reduce((sum, a) => sum + (a.adds_minutes || 0) * a.quantity, 0) + b.services.reduce((sum, s) => sum + s.minutes, 0);
   if (["customer_choice", "days"].includes(b.duration_mode)) selected.durationMinutes = Math.round((new Date(b.end_at) - new Date(b.start_at)) / 60000) - extra;
   // the add-ons move with the booking, so the new time must have room for them too
+  // the other services move with the booking too
+  if (b.services.length) selected.more = b.services.map((s) => s.id);
   if (b.addons.length) selected.addons = Object.fromEntries(b.addons.map((a) => [a.id, a.quantity]));
   return selected;
 }

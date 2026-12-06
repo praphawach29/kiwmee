@@ -128,11 +128,14 @@ async function shopInfo(db, slug, { now = Date.now() } = {}) {
   );
   const bySort = (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.name.localeCompare(b.name);
   const popular = await popularOfferings(db, shop.id, catalog.offerings.length, now);
+  // the shop's rating from customers' reviews (migration …004800); none yet, or the table not there yet: null
+  const { rows: [rated] } = await db.query(`select count(*)::int as n, round(avg(rating)::numeric, 1)::float8 as avg from public.reviews where business_id = $1 and not hidden`, [shop.id]).catch((e) => (e.code === "42P01" ? { rows: [] } : Promise.reject(e)));
   return {
     slug: shop.slug,
     name: shop.name,
     kind: shop.kind,
     timezone: shop.timezone,
+    rating: rated?.n > 0 ? { average: rated.avg, count: rated.n } : null,
     // false: the plan has no online booking, or this month's online bookings are used up (…004100)
     onlineOpen: gallery.online_open !== false,
     media: gallery.media,

@@ -197,6 +197,7 @@ export function ShopHeader({ shop, subtitle, steps = null }) {
             )}
           </p>
         )}
+        {shop.rating && (<a className="bk-shop-rating" href={`/b/${shop.slug}/review`} aria-label={`คะแนน ${shop.rating.average} จาก 5 · ${shop.rating.count} รีวิว ดูรีวิว`}>★ {shop.rating.average.toFixed(1)} <span className="bk-muted">({shop.rating.count} รีวิว)</span></a>)}
       </div>
       {steps && (
         <ol className="bk-header-steps" aria-label="ขั้นตอนการจอง">

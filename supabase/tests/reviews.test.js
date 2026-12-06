@@ -6,6 +6,7 @@ const { Client } = require("pg");
 const { book } = require("../../src/v2/public-booking");
 const { publicReviews, myReview, saveReview } = require("../../src/v2/reviews");
 const { myBookings } = require("../../src/v2/my-bookings");
+const { shopInfo } = require("../../src/v2/public-booking");
 
 const url = process.env.SUPABASE_TEST_DB_URL;
 const skip = !url && "set SUPABASE_TEST_DB_URL (scripts/db-test.sh)";
@@ -60,6 +61,7 @@ test("a finished booking is reviewed once by its customer; the summary and list 
     assert.equal(again.review.rating, 4);
     assert.equal((await db.query("select count(*)::int n from public.reviews where booking_id = $1", [b.id])).rows[0].n, 1);
 
+    assert.deepEqual((await shopInfo(db, "bloom-hair")).rating, { average: 4, count: 1 }, "the booking page header");
     const pub = await publicReviews(db, "bloom-hair");
     assert.equal(pub.count, 1);
     assert.equal(pub.average, 4);
@@ -102,6 +104,7 @@ test("edits close after 7 days, reviews after 60; a hidden review leaves the pub
     await db.query("update public.reviews set hidden = true where booking_id = $1", [b.id]);
     const pub = await publicReviews(db, "bloom-hair");
     assert.deepEqual([pub.count, pub.average, pub.items.length], [0, 0, 0]);
+    assert.equal((await shopInfo(db, "bloom-hair")).rating, null);
   });
 });
 

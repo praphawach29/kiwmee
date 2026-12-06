@@ -155,6 +155,7 @@ test("tiers: from what was paid or how often; the tier's bonus on the next bill;
     // spending points never lowers the tier; a refund does
     owner = await as(OWNER);
     await bills.refundBill(db, owner, bill3.id, { amount: 450, method: "cash" });
+    await db.query("reset role"); // the server reads as the database owner (my-bookings also reads reviews)
     card = (await myBookings(db, "bloom-hair", { lineIdToken: "t" }, asLine(MALI))).points;
     assert.equal(card.tier.name, "Silver", "a refunded bill does not count");
   });

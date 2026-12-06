@@ -65,7 +65,7 @@ function downloadIcs(booking, shop) {
 
 // ปิดไว้จนกว่า backend จะพร้อม (docs/DESIGN_BOOKING_V3_PLAN.md: v3-A รีวิว, v3-B คูปอง)
 // — ตอนนี้หน้าเหล่านี้เป็นข้อมูลตัวอย่าง ไม่บันทึก/ไม่ใช้งานได้จริง
-const REVIEWS_READY = false;
+const REVIEWS_READY = true;
 const VOUCHERS_READY = false;
 
 function DateTile({ date, small = false }) {
@@ -239,7 +239,7 @@ function BookingRow({ booking, shopSlug }) {
         {REVIEWS_READY && isCompleted && shopSlug && (
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, paddingLeft: 56 }}>
             <a
-              href={`/b/${shopSlug}/review/${booking.id || "demo"}`}
+              href={`/b/${shopSlug}/review/${booking.id}`}
               style={{
                 minHeight: 32,
                 padding: "4px 12px",
@@ -255,7 +255,7 @@ function BookingRow({ booking, shopSlug }) {
                 gap: "4px"
               }}
             >
-              ⭐ รีวิวบริการ (+50 แต้ม)
+              {booking.reviewed ? "⭐ ดู/แก้ไขรีวิวของฉัน" : "⭐ รีวิวบริการ"}
             </a>
             <a className="bk-secondary" href={`/b/${shopSlug}`} style={{ minHeight: 32, padding: "4px 10px", fontSize: ".8rem", textDecoration: "none" }}>
               จองซ้ำ (Rebook)

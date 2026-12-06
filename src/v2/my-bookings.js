@@ -31,6 +31,7 @@ async function myBookings(db, slug, body = {}, { now = new Date(), verifyLineTok
   const { rows } = await db.query(
     `select b.id, b.status, b.start_at, b.end_at, b.hold_expires_at, b.line_manage_token,
             (b.price_snapshot->>'total')::float8 as total, o.name as offering,
+            exists (select 1 from public.reviews rv where rv.booking_id = b.id) as reviewed,
             coalesce((select json_agg(json_build_object('name', r.name, 'kind', r.kind) order by r.sort_order, r.name)
                         from public.booking_resources br join public.resources r on r.id = br.resource_id
                        where br.booking_id = b.id and br.addon_id is null), '[]'::json) as resources
@@ -57,6 +58,8 @@ async function myBookings(db, slug, body = {}, { now = new Date(), verifyLineTok
         // what the check-in QR carries (the shop scans it at the desk; it opens nothing for anyone else)
         // only once the booking counts (a deposit still awaited: no QR yet)
         checkin: upcoming && ["confirmed", "checked_in"].includes(status) ? b.id : null,
+        id: b.id,
+        reviewed: b.reviewed,
         status,
         date: start.date,
         start: start.time,

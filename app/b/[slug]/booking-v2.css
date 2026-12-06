@@ -1862,3 +1862,6 @@ a.bk-points-button { display: inline-flex; align-items: center; text-decoration:
   .customer-workspace[data-has-aside="true"] .bk-submit-bar[data-has-price] .bk-submit-total { justify-content: space-between; }
 }
 .bk-closed { text-align: center; justify-items: center; }
+
+.bk-shop-rating { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; font-size: .9rem; font-weight: 700; color: var(--ink); text-decoration: none; }
+.bk-shop-rating:focus-visible { outline: 2px solid var(--grape); outline-offset: 2px; }

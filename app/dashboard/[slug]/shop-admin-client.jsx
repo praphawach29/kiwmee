@@ -361,6 +361,7 @@ export default function ShopAdmin({ slug }) {
         {tab === "scan" && <ScanTab slug={slug} initial={scanned} onBooking={openBooking} onSale={saleFor} />}
         {tab === "bills" && <BillsTab key={saleCode ?? "bills"} slug={slug} catalog={catalog} saleCode={saleCode} onSaleDone={() => setSaleCode(null)} />}
         {tab === "members" && <LoyaltyTab slug={slug} catalog={catalog} />}
+        {tab === "reviews" && <ReviewsTab slug={slug} />}
         {tab === "flow" && <FlowTab slug={slug} catalog={catalog} version={version} onSaved={reload} />}
         {tab === "offerings" && <OfferingsTab slug={slug} catalog={catalog} onSaved={reload} />}
         {tab === "resources" && <ResourcesTab slug={slug} catalog={catalog} onSaved={reload} />}
@@ -1022,6 +1023,76 @@ const toPayments = (lines) => lines.map((l) => ({ method: l.method, amount: Numb
 
 /** Close a booking's bill after the visit: the amount (editable) and how it was paid */
 // ---------- the points programme (migration …002800): rules, rewards, members ----------
+
+// ---------- reviews: what customers said; answer them, owners can hide one ----------
+
+function ReviewsTab({ slug }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+  const [draft, setDraft] = useState({}); // review id → reply being typed
+  const save = useSave();
+  const base = shopPath(slug, "/reviews");
+
+  const load = useCallback(async () => {
+    try {
+      setData(await api("GET", base));
+      setError("");
+    } catch (e) {
+      setError(e.message);
+    }
+  }, [base]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  if (error) return <section className="ad-card"><p className="ad-error">{error}</p></section>;
+  if (!data) return <section className="ad-card"><p className="ad-muted">กำลังโหลด…</p></section>;
+
+  const change = (id, body, done) => save.run(async () => setData(await api("PUT", `${base}/${id}`, body)), done);
+  return (
+    <div className="ad-stack">
+      <section className="ad-card">
+        <h2>รีวิวจากลูกค้า</h2>
+        {data.count > 0 ? (
+          <p><strong>{data.average.toFixed(1)}</strong> ★ จาก {data.count} รีวิว · ลูกค้ารีวิวได้หลังรับบริการเสร็จแล้ว (สถานะ "เสร็จแล้ว")</p>
+        ) : (
+          <p className="ad-muted">ยังไม่มีรีวิว · ลูกค้ารีวิวได้หลังรับบริการเสร็จแล้ว (สถานะ "เสร็จแล้ว") จากหน้า "การจองของฉัน" ใน LINE</p>
+        )}
+        {save.error && <p className="ad-error" role="alert">{save.error}</p>}
+        {save.done && <p className="ad-muted" role="status">{save.done}</p>}
+      </section>
+      {data.items.map((r) => {
+        const text = draft[r.id] ?? r.reply ?? "";
+        return (
+          <section className="ad-card" key={r.id} style={r.hidden ? { opacity: 0.7 } : undefined}>
+            <div className="ad-row ad-between">
+              <strong>{"★".repeat(r.rating)}<span aria-hidden="true" style={{ color: "#D8D5E6" }}>{"★".repeat(5 - r.rating)}</span> <span className="ad-muted">{r.rating}/5</span></strong>
+              <span className="ad-muted">{r.date}</span>
+            </div>
+            <p className="ad-muted">{r.anonymous ? `${r.customer} (ลูกค้าเลือกไม่แสดงชื่อ)` : r.customer} · {r.offering}</p>
+            {r.tags.length > 0 && <p className="ad-muted">{r.tags.join(" · ")}</p>}
+            {r.comment && <p style={{ whiteSpace: "pre-wrap" }}>{r.comment}</p>}
+            {r.hidden && <p className="ad-error">ซ่อนจากหน้าสาธารณะอยู่</p>}
+            <label>
+              คำตอบของร้าน
+              <textarea rows={2} maxLength={600} value={text} onChange={(e) => setDraft((d) => ({ ...d, [r.id]: e.target.value }))} placeholder="ขอบคุณที่มาใช้บริการ…" />
+            </label>
+            <div className="ad-row">
+              <button type="button" className="ad-primary" disabled={save.busy || text.trim() === (r.reply ?? "")} onClick={() => change(r.id, { reply: text }, text.trim() ? "ส่งคำตอบแล้ว" : "ลบคำตอบแล้ว").then(() => setDraft((d) => ({ ...d, [r.id]: undefined })))}>
+                {r.reply ? "แก้คำตอบ" : "ตอบกลับ"}
+              </button>
+              {data.canHide && (
+                <button type="button" className="ad-secondary" disabled={save.busy} onClick={() => change(r.id, { hidden: !r.hidden }, r.hidden ? "แสดงรีวิวแล้ว" : "ซ่อนรีวิวแล้ว")}>
+                  {r.hidden ? "แสดงในหน้าสาธารณะ" : "ซ่อนรีวิว"}
+                </button>
+              )}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
 
 function LoyaltyTab({ slug, catalog }) {
   const [data, setData] = useState(null);

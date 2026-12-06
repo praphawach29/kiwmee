@@ -293,9 +293,18 @@ test("offerings: price rules, requirements, and checks", { skip }, async () => {
 
     // "พรีเมียม ✨" is the shop's choice: off by default, on when ticked, kept when a save leaves it out
     assert.equal(o.premium, false);
-    const premium = async () => (await shopInfo(db, "bloom-hair")).offerings.find((x) => x.id === CUT).premium;
+    // the booking page reads as the server (the database owner), not as the signed-in member
+    const info = async () => {
+      await db.query("reset role");
+      try {
+        return await shopInfo(db, "bloom-hair");
+      } finally {
+        await db.query("set local role authenticated");
+      }
+    };
+    const premium = async () => (await info()).offerings.find((x) => x.id === CUT).premium;
     assert.equal(await premium(), false, "a 1,500-baht colour is not premium by price either");
-    assert.equal((await shopInfo(db, "bloom-hair")).offerings.some((x) => x.premium), false);
+    assert.equal((await info()).offerings.some((x) => x.premium), false);
     const again = { name: "ตัดผมหญิง", durationMinutes: 60, requirements: [{ kind: "staff", customerPicks: true }], resourceIds: [NAN], prices: [{ unit: "per_booking", amount: 450 }] };
     await admin.saveOffering(db, shop, CUT, { ...again, premium: true });
     assert.equal((await admin.getCatalog(db, shop)).offerings.find((x) => x.id === CUT).premium, true);

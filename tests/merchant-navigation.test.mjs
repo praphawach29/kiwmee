@@ -5,13 +5,13 @@ import { shopNavigation, shopTabs, resolveShopTab, homeTabFromHash } from "../ap
 test("owners see existing daily operations and shop settings", () => {
   const groups = shopNavigation("owner");
   assert.deepEqual(groups.flatMap((group) => group.items.map((item) => item.id)),
-    ["shops", "overview", "bookings", "scan", "bills", "members", "flow", "offerings", "resources", "hours", "team", "billing"]);
+    ["shops", "overview", "bookings", "scan", "bills", "members", "reviews", "flow", "offerings", "resources", "hours", "team", "billing"]);
   assert.equal(groups.find((group) => group.label === "ตั้งค่าร้าน").collapsible, true);
 });
 
 test("staff see daily operations but no settings", () => {
   const groups = shopNavigation("staff");
-  assert.deepEqual(groups.flatMap((group) => group.items.map((item) => item.id)), ["shops", "overview", "bookings", "scan", "bills", "members"]);
+  assert.deepEqual(groups.flatMap((group) => group.items.map((item) => item.id)), ["shops", "overview", "bookings", "scan", "bills", "members", "reviews"]);
 });
 
 test("tab definitions match sidebar items and reject restricted or invalid requests", () => {

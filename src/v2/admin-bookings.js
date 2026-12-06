@@ -177,7 +177,11 @@ async function queryBookings(client, shop, where, params) {
             (select json_build_object('name', r.name, 'points', -sum(l.points)::int)
                from public.loyalty_ledger l left join public.loyalty_rewards r on r.id = l.reward_id
               where l.booking_id = b.id and l.bill_id is null and l.kind in ('hold', 'release')
-              group by r.name having sum(l.points) < 0 limit 1) as held
+              group by r.name having sum(l.points) < 0 limit 1) as held,
+            (select json_build_object('code', cu.code, 'title', cu.title, 'kind', cu.kind, 'value', cu.value::float8, 'maxDiscount', cu.max_discount::float8,
+                                      'minSpend', cu.min_spend::float8, 'discount', u.discount::float8)
+               from public.coupon_uses u join public.coupons cu on cu.id = u.coupon_id
+              where u.booking_id = b.id and u.status = 'held' limit 1) as held_coupon
        from public.bookings b
        join public.offerings o on o.id = b.offering_id
        join public.customers c on c.id = b.customer_id
@@ -219,7 +223,9 @@ async function queryBookings(client, shop, where, params) {
       // a rental's ID / licence (design 11.7 E3): how many asked for, how many in
       documents: b.required_documents?.length ? { asked: b.required_documents.length, received: b.documents } : null,
       // the customer chose a reward with their points when booking (migration …003200)
-      heldReward: b.held ?? null
+      heldReward: b.held ?? null,
+      // the customer typed a coupon code when booking (migration …005000)
+      heldCoupon: b.held_coupon ?? null
     };
   });
 }

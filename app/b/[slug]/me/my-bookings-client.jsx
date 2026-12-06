@@ -63,10 +63,9 @@ function downloadIcs(booking, shop) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-// ปิดไว้จนกว่า backend จะพร้อม (docs/DESIGN_BOOKING_V3_PLAN.md: v3-A รีวิว, v3-B คูปอง)
+// ปิดไว้จนกว่า backend จะพร้อม (docs/DESIGN_BOOKING_V3_PLAN.md: v3-A รีวิว)
 // — ตอนนี้หน้าเหล่านี้เป็นข้อมูลตัวอย่าง ไม่บันทึก/ไม่ใช้งานได้จริง
 const REVIEWS_READY = true;
-const VOUCHERS_READY = false;
 
 function DateTile({ date, small = false }) {
   return (
@@ -268,89 +267,46 @@ function BookingRow({ booking, shopSlug }) {
 }
 
 // ============================================================
-// SCREEN 9: MY VOUCHERS
+// SCREEN 9: MY COUPONS — the shop's own codes (migration …005000); used ones need LINE
 // ============================================================
-const INITIAL_VOUCHERS = [
-  {
-    code: "COMEBACK10",
-    title: "ส่วนลดพิเศษ Comeback 10%",
-    tags: ["LINE Exclusive", "สิทธิ์ปลอบใจ"],
-    amount: "-10%",
-    detail: "ลดสูงสุด ฿250 ทุกรายการบริการ • ไม่มีขั้นต่ำ",
-    expiry: "หมดอายุ 30 เม.ย. (เหลือ 14 วัน)",
-    status: "active"
-  },
-  {
-    code: "WELCOME150",
-    title: "คูปองต้อนรับสมาชิกใหม่",
-    tags: ["Welcome Kiwmee"],
-    amount: "-฿150",
-    detail: "ส่วนลดเงินสด ฿150 เมื่อจองขั้นต่ำ ฿600",
-    expiry: "หมดอายุ 31 พ.ค. 2568",
-    status: "active"
-  },
-  {
-    code: "BIRTHDAY20",
-    title: "ของขวัญเดือนเกิด สุขสันต์วันเกิด",
-    tags: ["VIP Birthday"],
-    amount: "-20%",
-    detail: "รับสิทธิ์ทำผมหรือทรีตเมนต์ลด 20% ตลอดเดือนเกิด",
-    expiry: "หมดอายุสิ้นเดือนเกิด",
-    status: "active"
-  },
-  {
-    code: "SPA100",
-    title: "ส่วนลดสปาผม Olaplex",
-    tags: ["Hair Spa"],
-    amount: "-฿100",
-    detail: "ส่วนลด ฿100 สำหรับ Olaplex Spa & Treatment",
-    expiry: "ใช้แล้วเมื่อ 14 ก.พ. 2568",
-    status: "used"
-  },
-  {
-    code: "NEWYEAR25",
-    title: "ต้อนรับปีใหม่ New Year Gift",
-    tags: ["Festival"],
-    amount: "-15%",
-    detail: "ส่วนลดพิเศษช่วงเทศกาลปีใหม่",
-    expiry: "หมดอายุเมื่อ 31 ม.ค. 2568",
-    status: "expired"
-  }
-];
+function couponAmount(c) {
+  return c.kind === "percent" ? `ลด ${c.value}%` : `ลด ฿${c.value.toLocaleString("th-TH")}`;
+}
 
-function VouchersView({ slug }) {
-  const [vouchers, setVouchers] = useState(INITIAL_VOUCHERS);
+function couponDetail(c) {
+  const parts = [];
+  if (c.kind === "percent" && c.maxDiscount) parts.push(`ลดสูงสุด ฿${c.maxDiscount.toLocaleString("th-TH")}`);
+  parts.push(c.minSpend > 0 ? `ขั้นต่ำ ฿${c.minSpend.toLocaleString("th-TH")}` : "ไม่มีขั้นต่ำ");
+  return parts.join(" • ");
+}
+
+function couponExpiry(c, filter) {
+  if (!c.endsOn) return "ไม่มีวันหมดอายุ";
+  const day = part(c.endsOn, { day: "numeric", month: "short", year: "numeric" });
+  if (filter === "expired") return `หมดอายุเมื่อ ${day}`;
+  return c.daysLeft !== null && c.daysLeft <= 14 ? `ใช้ได้ถึง ${day} (เหลือ ${c.daysLeft} วัน)` : `ใช้ได้ถึง ${day}`;
+}
+
+function VouchersView({ slug, idToken }) {
+  const [state, setState] = useState({ loading: true, data: null, error: "" });
   const [filter, setFilter] = useState("active");
-  const [promoInput, setPromoInput] = useState("");
-  const [feedback, setFeedback] = useState(null);
   const [copied, setCopied] = useState(null);
 
-  const activeCount = vouchers.filter((v) => v.status === "active").length;
-  const usedCount = vouchers.filter((v) => v.status === "used").length;
-  const expiredCount = vouchers.filter((v) => v.status === "expired").length;
-
-  function applyPromo(e) {
-    e.preventDefault();
-    const clean = promoInput.trim().toUpperCase();
-    if (!clean) return;
-    const existing = vouchers.find((v) => v.code === clean);
-    if (existing) {
-      setFeedback(`มีคูปองโค้ด ${clean} อยู่ในกระเป๋าของคุณแล้ว!`);
-    } else {
-      const newVoucher = {
-        code: clean,
-        title: `คูปองส่วนลดพิเศษ (${clean})`,
-        tags: ["Promo Code"],
-        amount: "-10%",
-        detail: "ส่วนลดพิเศษจากการแลกโค้ด • ใช้ร่วมกับการจองคิว",
-        expiry: "หมดอายุ 30 วันหลังเปิดใช้งาน",
-        status: "active"
-      };
-      setVouchers([newVoucher, ...vouchers]);
-      setFeedback(`แลกรับสิทธิ์สำเร็จแล้ว! คูปอง ${clean} ถูกเพิ่มในกระเป๋าของคุณ`);
-      setPromoInput("");
-    }
-  }
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const response = await fetch(`/api/b/${slug}/coupons`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ lineIdToken: idToken || undefined }) });
+        const data = await response.json();
+        if (!alive) return;
+        if (!response.ok) throw new Error(data?.error?.message || "โหลดคูปองไม่สำเร็จ");
+        setState({ loading: false, data, error: "" });
+      } catch (error) {
+        if (alive) setState({ loading: false, data: null, error: error.message || "โหลดคูปองไม่สำเร็จ" });
+      }
+    })();
+    return () => { alive = false; };
+  }, [slug, idToken]);
 
   async function copyCode(code) {
     try {
@@ -362,101 +318,57 @@ function VouchersView({ slug }) {
     }
   }
 
-  const shownVouchers = vouchers.filter((v) => v.status === filter);
+  if (state.loading) return <p className="bk-empty">กำลังโหลดคูปอง…</p>;
+  if (state.error) return <p className="bk-error" role="alert">{state.error}</p>;
+  const { available, used, expired } = state.data;
+  const lists = { active: available, used, expired };
+  const shown = lists[filter];
 
   return (
     <div style={{ display: "grid", gap: 14 }}>
-      {/* Summary Banner Card */}
       <section className="bk-card" style={{ padding: 18 }}>
         <div className="bk-row">
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <span style={{ fontSize: 24 }}>🎟️</span>
+            <span style={{ fontSize: 24 }} aria-hidden="true">🎟️</span>
             <div>
-              <span className="bk-eyebrow">กระเป๋าสิทธิพิเศษ</span>
-              <h2 style={{ margin: 0 }}>คูปองของฉัน</h2>
+              <span className="bk-eyebrow">โค้ดส่วนลดของร้าน</span>
+              <h2 style={{ margin: 0 }}>คูปอง</h2>
             </div>
           </div>
-          <span className="bk-time-badge bk-time-free">พร้อมใช้ {activeCount} ใบ</span>
+          <span className="bk-time-badge bk-time-free">ใช้ได้ {available.length} ใบ</span>
         </div>
-
-        {/* Mini Stats */}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, marginTop: 4 }}>
-          <div style={{ textAlign: "center", padding: "8px 4px", borderRadius: 12, background: "var(--bg)" }}>
-            <strong style={{ display: "block", fontSize: "1.25rem", color: "var(--grape-deep)" }}>{activeCount}</strong>
-            <small className="bk-muted">พร้อมใช้</small>
-          </div>
-          <div style={{ textAlign: "center", padding: "8px 4px", borderRadius: 12, background: "var(--bg)" }}>
-            <strong style={{ display: "block", fontSize: "1.25rem", color: "var(--muted)" }}>{usedCount}</strong>
-            <small className="bk-muted">ใช้แล้ว</small>
-          </div>
-          <div style={{ textAlign: "center", padding: "8px 4px", borderRadius: 12, background: "var(--bg)" }}>
-            <strong style={{ display: "block", fontSize: "1.25rem", color: "var(--danger)" }}>{expiredCount}</strong>
-            <small className="bk-muted">หมดอายุ</small>
-          </div>
-        </div>
-
-        {/* Promo Code Input */}
-        <form onSubmit={applyPromo} style={{ marginTop: 8 }}>
-          <label style={{ display: "block", fontSize: ".82rem", color: "var(--muted)", marginBottom: 4 }}>
-            มีโค้ดส่วนลดพิเศษหรือไม่?
-          </label>
-          <div className="bk-promo-input-row">
-            <input
-              type="text"
-              className="bk-promo-input"
-              placeholder="กรอกโค้ด เช่น COMEBACK10"
-              value={promoInput}
-              onChange={(e) => setPromoInput(e.target.value)}
-            />
-            <button type="submit" className="bk-promo-btn">แลกโค้ด</button>
-          </div>
-          {feedback && (
-            <p className="bk-notice" style={{ marginTop: 8, fontSize: ".84rem" }}>
-              ✓ {feedback}
-            </p>
-          )}
-        </form>
+        <p className="bk-muted" style={{ margin: "4px 0 0", fontSize: ".86rem" }}>
+          คัดลอกโค้ดไปกรอกตอนจองคิว ส่วนลดจะถูกหักตอนชำระเงินที่ร้าน (ใช้คู่กับรางวัลจากคะแนนไม่ได้)
+        </p>
       </section>
 
-      {/* Segmented Filter */}
       <div className="bk-filter-segmented">
-        <button type="button" className="bk-filter-btn" data-active={filter === "active"} onClick={() => setFilter("active")}>
-          <span>พร้อมใช้งาน</span>
-          <span className="bk-pill-count">{activeCount}</span>
-        </button>
-        <button type="button" className="bk-filter-btn" data-active={filter === "used"} onClick={() => setFilter("used")}>
-          <span>ใช้แล้ว</span>
-          <span className="bk-pill-count">{usedCount}</span>
-        </button>
-        <button type="button" className="bk-filter-btn" data-active={filter === "expired"} onClick={() => setFilter("expired")}>
-          <span>หมดอายุ</span>
-          <span className="bk-pill-count">{expiredCount}</span>
-        </button>
+        {[["active", "ใช้ได้", available.length], ["used", "ใช้แล้ว", used.length], ["expired", "หมดอายุ", expired.length]].map(([id, label, count]) => (
+          <button key={id} type="button" className="bk-filter-btn" data-active={filter === id} onClick={() => setFilter(id)}>
+            <span>{label}</span>
+            <span className="bk-pill-count">{count}</span>
+          </button>
+        ))}
       </div>
 
-      {/* Voucher Stream */}
       <div style={{ display: "grid", gap: 12 }}>
-        {shownVouchers.length === 0 ? (
-          <p className="bk-empty">ไม่มีคูปองในหมวดนี้</p>
+        {shown.length === 0 ? (
+          <p className="bk-empty">
+            {filter === "used" && !state.data.signedIn ? "เปิดจาก LINE เพื่อดูคูปองที่คุณใช้แล้ว" : filter === "active" ? "ตอนนี้ร้านยังไม่มีคูปองที่ใช้ได้" : "ไม่มีคูปองในหมวดนี้"}
+          </p>
         ) : (
-          shownVouchers.map((v) => (
-            <article key={v.code} className="bk-voucher-card">
+          shown.map((c) => (
+            <article key={`${c.code}-${c.on ?? ""}`} className="bk-voucher-card" data-off={filter !== "active" || undefined}>
               <div className="bk-voucher-header">
                 <div>
-                  <div className="bk-voucher-tags">
-                    {v.tags.map((tag, i) => (
-                      <span key={tag} className={i === 1 ? "bk-voucher-tag bk-voucher-tag-special" : "bk-voucher-tag"}>
-                        {tag}
-                      </span>
-                    ))}
-                  </div>
-                  <h3 style={{ margin: "6px 0 0", fontSize: "1.05rem", fontWeight: 700, color: "var(--ink)" }}>{v.title}</h3>
+                  {c.status && <div className="bk-voucher-tags"><span className="bk-voucher-tag bk-voucher-tag-special">{c.status === "used" ? "ใช้แล้ว" : "จองไว้กับคิวนี้"}</span></div>}
+                  <h3 style={{ margin: "6px 0 0", fontSize: "1.05rem", fontWeight: 700, color: "var(--ink)" }}>{c.title}</h3>
                 </div>
-                <span className="bk-voucher-amount">{v.amount}</span>
+                <span className="bk-voucher-amount">{couponAmount(c)}</span>
               </div>
-
               <p style={{ margin: 0, fontSize: ".84rem", color: "var(--muted)", lineHeight: 1.5 }}>
-                {v.detail}
+                {couponDetail(c)}
+                {c.discount !== undefined && ` • ลดไป ฿${c.discount.toLocaleString("th-TH")}`}
               </p>
 
               <div className="bk-voucher-notch" aria-hidden="true">
@@ -467,16 +379,18 @@ function VouchersView({ slug }) {
                 <div>
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     <span style={{ fontSize: ".76rem", color: "var(--muted)" }}>รหัสคูปอง:</span>
-                    <strong style={{ fontFamily: "var(--font-display)", color: "var(--grape-deep)", letterSpacing: ".04em" }}>{v.code}</strong>
-                    <button type="button" className="bk-text-button" onClick={() => copyCode(v.code)} style={{ padding: "0 4px", minHeight: 0, fontSize: ".78rem" }}>
-                      {copied === v.code ? "คัดลอกแล้ว!" : "คัดลอก"}
-                    </button>
+                    <strong style={{ fontFamily: "var(--font-display)", color: "var(--grape-deep)", letterSpacing: ".04em" }}>{c.code}</strong>
+                    {filter === "active" && (
+                      <button type="button" className="bk-text-button" onClick={() => copyCode(c.code)} style={{ padding: "0 4px", minHeight: 0, fontSize: ".78rem" }}>
+                        {copied === c.code ? "คัดลอกแล้ว!" : "คัดลอก"}
+                      </button>
+                    )}
                   </div>
-                  <small style={{ display: "block", fontSize: ".74rem", color: v.status === "active" ? "var(--warn)" : "var(--muted)", marginTop: 2 }}>
-                    ⏱ {v.expiry}
+                  <small style={{ display: "block", fontSize: ".74rem", color: filter === "active" ? "var(--warn)" : "var(--muted)", marginTop: 2 }}>
+                    ⏱ {filter === "used" ? `เมื่อ ${part(c.on, { day: "numeric", month: "short", year: "numeric" })}` : couponExpiry(c, filter)}
                   </small>
                 </div>
-                {v.status === "active" && (
+                {filter === "active" && (
                   <a className="bk-primary" href={`/b/${slug}`} style={{ minHeight: 38, padding: "0 14px", fontSize: ".84rem", textDecoration: "none", flex: "none" }}>
                     ใช้จองคิว →
                   </a>
@@ -872,17 +786,14 @@ export default function MyBookingsClient({ shop, liffId }) {
             <span>📅 การจอง</span>
             {upcomingCount > 0 && <span className="bk-pill-count">{upcomingCount}</span>}
           </button>
-          {VOUCHERS_READY && (
-            <button
-              type="button"
-              className="bk-portal-tab"
-              data-active={portalTab === "vouchers"}
-              onClick={() => setPortalTab("vouchers")}
-            >
-              <span>🎟️ คูปอง</span>
-              <span className="bk-pill-count" style={{ background: "var(--mint-tint)", color: "var(--mint-deep)" }}>3</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className="bk-portal-tab"
+            data-active={portalTab === "vouchers"}
+            onClick={() => setPortalTab("vouchers")}
+          >
+            <span>🎟️ คูปอง</span>
+          </button>
           <button
             type="button"
             className="bk-portal-tab"
@@ -1005,7 +916,7 @@ export default function MyBookingsClient({ shop, liffId }) {
             TAB 2: VOUCHERS VIEW (SCREEN 9)
             ============================================================ */}
         {data && portalTab === "vouchers" && (
-          <VouchersView slug={shop.slug} />
+          <VouchersView slug={shop.slug} idToken={liff.idToken} />
         )}
 
         {/* ============================================================

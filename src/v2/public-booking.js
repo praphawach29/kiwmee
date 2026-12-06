@@ -16,6 +16,7 @@ const { bookingCard, manageLink, pushLine, sealLink } = require("./line-notify")
 const { amenityList } = require("./amenities");
 const { promptPayQr } = require("./promptpay");
 const { directionsLink } = require("./directions");
+const { COUPON_TEXT, CODE, cleanCode } = require("./coupons");
 
 const ASKABLE = ["offering", "resource", "date", "time", "duration", "party", "addons"];
 const SELECTED_KEYS = ["offeringId", "resourceId", "date", "time", "durationMinutes", "partySize"];
@@ -287,6 +288,10 @@ async function book(
 
   const rewardId = body.rewardId === undefined || body.rewardId === null || body.rewardId === "" ? null : String(body.rewardId);
   if (rewardId && (!line || !UUID_RE.test(rewardId))) throw new AppError("FORBIDDEN", "ใช้คะแนนได้เมื่อจองผ่าน LINE", 403);
+  // a coupon code (migration …005000): set aside with the booking like the points; the two do not mix
+  const couponCode = typeof body.couponCode === "string" && body.couponCode.trim() ? cleanCode(body.couponCode) : null;
+  if (couponCode && !CODE.test(couponCode)) throw new AppError("COUPON_NOT_FOUND", COUPON_TEXT.COUPON_NOT_FOUND, 422, { reason: "COUPON_NOT_FOUND" });
+  if (couponCode && rewardId) throw new AppError("COUPON_WITH_REWARD", COUPON_TEXT.COUPON_WITH_REWARD, 422, { reason: "COUPON_WITH_REWARD" });
   const startAt = new Date(localToMs(selected.date, selected.time, shop.timezone)).toISOString();
   // a deposit to transfer (or a flow that ends in payment): the booking is held until the shop has it
   const hold = (catalog.flow.then || []).includes("payment") || (catalog.settings?.deposit_mode ?? "none") !== "none";
@@ -297,11 +302,12 @@ async function book(
   let result;
   try {
     const { rows } = await db.query(
-      // one statement: the booking, the points set aside, then (paying in full) the due raised to the price
-      `select x.booking, p.points,
-              case when $13 then public.booking_pay_full((x.booking->>'id')::uuid, coalesce((p.points->>'discount')::numeric, 0)) end as full_due
+      // one statement: the booking, the points or coupon set aside, then (paying in full) the due raised to the price
+      `select x.booking, p.points, cp.coupon,
+              case when $13 then public.booking_pay_full((x.booking->>'id')::uuid, coalesce((p.points->>'discount')::numeric, (cp.coupon->>'discount')::numeric, 0)) end as full_due
          from (select public.booking_attach_manage_token(public.create_booking($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, null, $11::jsonb), $10) as booking) x
-         cross join lateral (select case when $12::uuid is null then null else public.loyalty_hold_for_booking((x.booking->>'id')::uuid, $12::uuid) end as points offset 0) p`,
+         cross join lateral (select case when $12::uuid is null then null else public.loyalty_hold_for_booking((x.booking->>'id')::uuid, $12::uuid) end as points offset 0) p
+         cross join lateral (select case when $14::text is null then null else public.coupon_hold_for_booking((x.booking->>'id')::uuid, $14::text) end as coupon offset 0) cp`,
       [
         shop.id,
         selected.offeringId,
@@ -315,7 +321,8 @@ async function book(
         link.hash,
         JSON.stringify(selected.addons ?? {}),
         rewardId,
-        payFull
+        payFull,
+        couponCode
       ]
     );
     const b = rows[0].booking;
@@ -340,7 +347,9 @@ async function book(
       addons: (b.addons ?? []).map((a) => ({ id: a.addon_id, name: a.name, quantity: a.quantity, total: Number(a.total) })),
       resources: ids.map((id) => ({ id, name: names.find((n) => n.id === id)?.name ?? null, kind: catalog.resources.find((r) => r.id === id)?.kind ?? null })),
       // points set aside for a reward: taken off at the desk when the bill is paid
-      points: rows[0].points ? { rewardId: rows[0].points.reward_id, name: rows[0].points.name, points: rows[0].points.points, discountBaht: Number(rows[0].points.discount) } : null
+      points: rows[0].points ? { rewardId: rows[0].points.reward_id, name: rows[0].points.name, points: rows[0].points.points, discountBaht: Number(rows[0].points.discount) } : null,
+      // a coupon set aside: taken off at the desk too
+      coupon: rows[0].coupon ? { code: rows[0].coupon.code, title: rows[0].coupon.title, discountBaht: Number(rows[0].coupon.discount) } : null
     };
   } catch (error) {
     throw bookingError(error);
@@ -402,6 +411,8 @@ function bookingError(error) {
   if (!kind) return error;
   // the points part (loyalty_hold_for_booking): the booking did not go through either
   if (POINTS_TEXT[error.message]) return new AppError(error.message, `${POINTS_TEXT[error.message]} — ยังไม่ได้จอง ลองเลือกใหม่หรือจองโดยไม่ใช้คะแนน`, 422, { reason: error.message });
+  // the coupon part (coupon_hold_for_booking): the booking did not go through either
+  if (COUPON_TEXT[error.message]) return new AppError(error.message, `${COUPON_TEXT[error.message]} — ยังไม่ได้จอง ลองใหม่หรือจองโดยไม่ใช้โค้ด`, 422, { reason: error.message });
   return new AppError(kind[0], REASON_TEXT[error.message] ?? error.message, kind[1], { reason: error.message });
 }
 

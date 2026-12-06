@@ -8,6 +8,7 @@
 const { AppError, badRequest, notFound } = require("../errors");
 const { REASON_TEXT: BOOKING_REASONS } = require("./admin-bookings");
 const { localToMs, msToLocal } = require("./options-engine");
+const { COUPON_TEXT, CODE, cleanCode } = require("./coupons");
 
 const DAY_MS = 24 * 3600 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -15,6 +16,7 @@ const METHODS = ["cash", "transfer", "card", "online"];
 
 const REASON_TEXT = {
   ...BOOKING_REASONS,
+  ...COUPON_TEXT,
   NOT_CHANGEABLE: "บิล/การจองนี้เปลี่ยนแบบนี้ไม่ได้แล้ว",
   ALREADY_CLOSED: "บิลนี้ปิดไปแล้ว",
   PAYMENT_MISMATCH: "ยอดที่รับไม่ตรงกับยอดที่ต้องชำระ",
@@ -154,7 +156,26 @@ async function createSale(client, shop, input = {}) {
   ]);
   // a member's code ties the sale to them (points); a reward takes off its discount first
   await applyAtCounter(client, opened.id, input);
+  await applyCoupon(client, opened.id, input.couponCode);
   return closeOpened(client, opened.id, input, null);
+}
+
+/** A coupon code on an open bill (a blank one takes it off): { code } to put on, null to leave alone */
+async function applyCoupon(client, billId, code) {
+  if (code === undefined || code === null || (typeof code === "string" && !code.trim())) return null;
+  const clean = cleanCode(code);
+  if (!CODE.test(clean)) throw new AppError("COUPON_NOT_FOUND", COUPON_TEXT.COUPON_NOT_FOUND, 422, { reason: "COUPON_NOT_FOUND" });
+  await rpc(client, "select public.bill_apply_coupon($1, $2) as bill", [billId, clean]);
+  return clean;
+}
+
+/** The code a booking set aside when it was made, or null */
+async function heldCouponCode(client, bookingId) {
+  const { rows: [r] } = await client.query(
+    "select c.code from public.coupon_uses u join public.coupons c on c.id = u.coupon_id where u.booking_id = $1 and u.status = 'held' limit 1",
+    [bookingId]
+  );
+  return r?.code ?? null;
 }
 
 /** Close a booking's bill: { subtotal?, payments, note? }. The booking becomes completed. */
@@ -165,6 +186,15 @@ async function checkoutBooking(client, shop, bookingId, input = {}) {
   // nothing said about a reward: the one the customer chose when booking (null = the desk chose none)
   const rewardId = input.rewardId === undefined ? (await heldReward(client, bookingId))?.rewardId ?? null : input.rewardId;
   await applyAtCounter(client, opened.id, { ...input, rewardId });
+  // couponCode: a code to put on · "" or null to take off the one the customer set aside · nothing said and no
+  // reward at the desk: the one set aside when booking
+  if (input.couponCode === undefined) {
+    if (!rewardId) await applyCoupon(client, opened.id, await heldCouponCode(client, bookingId));
+  } else if (typeof input.couponCode === "string" && input.couponCode.trim()) {
+    await applyCoupon(client, opened.id, input.couponCode);
+  } else {
+    await rpc(client, "select public.bill_apply_coupon($1, null) as bill", [opened.id]);
+  }
   return closeOpened(client, opened.id, input, subtotal);
 }
 

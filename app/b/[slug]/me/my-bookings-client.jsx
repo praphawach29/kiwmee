@@ -63,6 +63,11 @@ function downloadIcs(booking, shop) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// ปิดไว้จนกว่า backend จะพร้อม (docs/DESIGN_BOOKING_V3_PLAN.md: v3-A รีวิว, v3-B คูปอง)
+// — ตอนนี้หน้าเหล่านี้เป็นข้อมูลตัวอย่าง ไม่บันทึก/ไม่ใช้งานได้จริง
+const REVIEWS_READY = false;
+const VOUCHERS_READY = false;
+
 function DateTile({ date, small = false }) {
   return (
     <span className="bk-date-tile" data-small={small || undefined} aria-hidden="true">
@@ -231,7 +236,7 @@ function BookingRow({ booking, shopSlug }) {
     <li>
       <div style={{ display: "grid", gap: 6, padding: "8px 0" }}>
         {booking.link ? <a className="bk-booking-row" href={booking.link}>{body}</a> : <div className="bk-booking-row">{body}</div>}
-        {isCompleted && shopSlug && (
+        {REVIEWS_READY && isCompleted && shopSlug && (
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, paddingLeft: 56 }}>
             <a
               href={`/b/${shopSlug}/review/${booking.id || "demo"}`}
@@ -867,15 +872,17 @@ export default function MyBookingsClient({ shop, liffId }) {
             <span>📅 การจอง</span>
             {upcomingCount > 0 && <span className="bk-pill-count">{upcomingCount}</span>}
           </button>
-          <button
-            type="button"
-            className="bk-portal-tab"
-            data-active={portalTab === "vouchers"}
-            onClick={() => setPortalTab("vouchers")}
-          >
-            <span>🎟️ คูปอง</span>
-            <span className="bk-pill-count" style={{ background: "var(--mint-tint)", color: "var(--mint-deep)" }}>3</span>
-          </button>
+          {VOUCHERS_READY && (
+            <button
+              type="button"
+              className="bk-portal-tab"
+              data-active={portalTab === "vouchers"}
+              onClick={() => setPortalTab("vouchers")}
+            >
+              <span>🎟️ คูปอง</span>
+              <span className="bk-pill-count" style={{ background: "var(--mint-tint)", color: "var(--mint-deep)" }}>3</span>
+            </button>
+          )}
           <button
             type="button"
             className="bk-portal-tab"

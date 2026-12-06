@@ -74,6 +74,28 @@ const SETTINGS = {
     secret: false,
     env: "BILLING_BANK",
     valid: (v) => v.length >= 4 && v.length <= 160
+  },
+  // Who issues the receipts (migration …005100, src/v2/receipts.js). Not VAT registered: plain receipts.
+  "billing.seller_name": {
+    label: "ใบเสร็จ · ชื่อผู้ออกใบเสร็จ",
+    help: "ชื่อบุคคล/นิติบุคคลที่รับเงินจากร้านค้า (แสดงบนใบเสร็จรับเงิน)",
+    secret: false,
+    env: "BILLING_SELLER_NAME",
+    valid: (v) => v.length >= 2 && v.length <= 160
+  },
+  "billing.seller_address": {
+    label: "ใบเสร็จ · ที่อยู่ผู้ออกใบเสร็จ",
+    help: "ที่อยู่เต็มของผู้ออกใบเสร็จ",
+    secret: false,
+    env: "BILLING_SELLER_ADDRESS",
+    valid: (v) => v.length >= 5 && v.length <= 400
+  },
+  "billing.seller_tax_id": {
+    label: "ใบเสร็จ · เลขประจำตัวผู้เสียภาษี",
+    help: "13 หลัก (ไม่ใส่ขีดก็ได้)",
+    secret: false,
+    env: "BILLING_SELLER_TAX_ID",
+    valid: (v) => /^[0-9]{13}$/.test(v.replace(/[\s-]/g, ""))
   }
 };
 

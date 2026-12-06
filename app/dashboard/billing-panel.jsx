@@ -82,6 +82,61 @@ function Sheet({ title, onClose, children }) {
   );
 }
 
+/** ใบเสร็จของทุกการซื้อจากกระเป๋า + ชื่อ/ที่อยู่ที่จะพิมพ์ในใบเสร็จครั้งถัดไป */
+function ReceiptsCard({ brandId, refreshKey }) {
+  const [data, setData] = useState(null);
+  const [form, setForm] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+
+  useEffect(() => {
+    let live = true;
+    api("GET", `/api/dashboard/brands/${brandId}/receipts`).then(
+      (d) => live && (setData(d), setForm((f) => f ?? d.profile)),
+      (e) => live && setMsg(e.message)
+    );
+    return () => { live = false; };
+  }, [brandId, refreshKey]);
+
+  async function save(e) {
+    e.preventDefault();
+    setBusy(true);
+    setMsg("");
+    try {
+      await api("PUT", `/api/dashboard/brands/${brandId}/billing-profile`, form);
+      setMsg("บันทึกแล้ว — ใช้กับใบเสร็จที่ออกต่อจากนี้ (ใบเก่าไม่เปลี่ยน)");
+    } catch (error) {
+      setMsg(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="ad-card" id="receipts">
+      <div className="ad-card-head"><h2>ใบเสร็จรับเงิน</h2></div>
+      {data && data.receipts.length === 0 && <p className="ad-empty">ยังไม่มีใบเสร็จ — ออกให้อัตโนมัติทุกครั้งที่ซื้อแพ็กเกจ/แพ็กเสริมจากกระเป๋า</p>}
+      {data?.receipts.map((r) => (
+        <a key={r.id} className="bl-entry" href={`/dashboard/billing/receipt/${r.id}`} target="_blank" rel="noreferrer" data-kind={r.status === "void" ? "pending" : "out"}>
+          <span className="bl-entry-icon" aria-hidden="true">🧾</span>
+          <span><strong>{r.no}{r.status === "void" ? " (ยกเลิก)" : ""}</strong><small>{thDate(r.issuedAt)} · {r.description}</small></span>
+          <b>{money(r.amount)}</b>
+        </a>
+      ))}
+      {form && (
+        <form className="ad-stack" onSubmit={save} style={{ marginTop: 12 }}>
+          <h3 style={{ margin: 0, fontSize: 15 }}>ออกใบเสร็จในนามใคร</h3>
+          <label className="ad-field">ชื่อ (บุคคล/นิติบุคคล)<input value={form.name} maxLength={160} placeholder="เว้นว่าง = ใช้ชื่อแบรนด์" onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+          <label className="ad-field">ที่อยู่<textarea rows={2} value={form.address} maxLength={400} onChange={(e) => setForm({ ...form, address: e.target.value })} /></label>
+          <label className="ad-field">เลขประจำตัวผู้เสียภาษี (13 หลัก ไม่บังคับ)<input value={form.taxId} inputMode="numeric" maxLength={17} onChange={(e) => setForm({ ...form, taxId: e.target.value })} /></label>
+          <button className="ad-primary" disabled={busy}>{busy ? "กำลังบันทึก…" : "บันทึก"}</button>
+        </form>
+      )}
+      {msg && <p className="ad-muted" role="status">{msg}</p>}
+    </section>
+  );
+}
+
 function Meter({ label, used, limit, unit, capacity = false }) {
   const unlimited = limit === null || limit === undefined;
   const none = limit === 0;
@@ -704,6 +759,8 @@ export default function BillingPanel({ brandId }) {
           </div>
         ))}
       </section>
+
+      <ReceiptsCard brandId={brandId} refreshKey={wallet.entries[0]?.id ?? ""} />
 
       {topup && <TopupSheet brandId={brandId} wallet={wallet} initialAmount={topup} onClose={closeTopup} onDone={load} />}
       {scheduling && <ScheduleSheet brandId={brandId} wallet={wallet} target={scheduling} onClose={closeSchedule} onDone={load} />}
